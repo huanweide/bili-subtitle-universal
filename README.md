@@ -416,5 +416,5 @@ MIT — 详见 [LICENSE](LICENSE)。B 站、YouTube 等名称为其各自所有�
 - 🔴 [live-subtitle](https://github.com/huanweide/live-subtitle) · 直播 / 会议实时中文字幕（本地识别）
 - 🎓 [zhihuishu-helper](https://github.com/huanweide/zhihuishu-helper) · 智慧树网课自动播放 / 断点续播
 - ✂️ [video-brief](https://github.com/huanweide/video-brief) · 视频内容速览
-- 🩺 [family-showcase](https://github.com/huanweide/family-showcase) · 代码健康工具总览
+- 🩺 [family-showcase](https://github.com/huanweide/huanweide) · 代码健康工具总览
 - 📦 [全部仓库](https://github.com/huanweide?tab=repositories)

@@ -163,8 +163,10 @@ check('SegResume 已实例化', /var SegResume = createSegResumeModule\(\);/.tes
   check('SegResume.' + fn + ' 有调用方', defined && countOf('SegResume.' + fn) >= 1,
     '定义=' + defined + ' 调用次数=' + countOf('SegResume.' + fn));
 });
+// v9.22/v9.23 起 runAsr 内的状态别名从 state 改成 S、render 内改成 VS。
+// 接线断言查的是「三件套身份 + 落盘时机 + 显隐驱动」，不该被局部变量名绑死。
 check('读断点带全视频标识（bvid + cid + url，少一个就对不上断点）',
-  /SegResume\.loadResume\(GM_getValue, Date\.now\(\), state\.bvid \|\| '', state\.cid, url\)/.test(SRC));
+  /SegResume\.loadResume\(GM_getValue, Date\.now\(\), (?:state|S)\.bvid \|\| '', (?:state|S)\.cid, url\)/.test(SRC));
 check('读存储整体包 try（存储 API 出问题不挡住转写，大不了从头来）',
   /try \{[\s\S]{0,80}resume = SegResume\.loadResume/.test(SRC));
 check('续传从断点批开始（for 起点是 doneCount，不是 0）',
@@ -172,13 +174,13 @@ check('续传从断点批开始（for 起点是 doneCount，不是 0）',
 check('每批完成即落盘（成功路径 + 失败路径共 2 处，中断才不丢）',
   countOf('SegResume.saveResume') >= 2, '实际 ' + countOf('SegResume.saveResume') + ' 处');
 check('整批解码全失败不记 done（下次续传重试该批，不留永久缺口）',
-  /SegResume\.saveResume\(GM_setValue, Date\.now\(\), state\.bvid \|\| '', state\.cid, url, bi, segsAll\)/.test(SRC));
+  /SegResume\.saveResume\(GM_setValue, Date\.now\(\), (?:state|S)\.bvid \|\| '', (?:state|S)\.cid, url, bi, segsAll\)/.test(SRC));
 check('整轮跑完才清断点，且清断点挂在「未取消」条件下（取消不清——断点就是为中断准备的）',
-  /if \(!asrStop\(myGen\)\) \{\s+try \{ SegResume\.clearResume\(GM_setValue\); \}/.test(SRC));
+  /if \(!asrStop\((?:state|S), myGen\)\) \{\s+try \{ SegResume\.clearResume\(GM_setValue\); \}/.test(SRC));
 check('「↺ 重新开始」清断点 + 作废旧轮次（asrGen++）+ 重启 ASR',
   /#bsrAsrRestart'\)\.onclick[\s\S]*?SegResume\.clearResume[\s\S]*?asrGen\+\+[\s\S]*?runAsr\(\)/.test(SRC));
 check('断点提示行随 state.asr.resumed 显隐（render 里管，不是建完就不管）',
-  /state\.asr\.resumed/.test(SRC) && /resumeRow\.style\.display = resuming/.test(SRC));
+  /(?:state|VS)\.asr\.resumed/.test(SRC) && /resumeRow\.style\.display = resuming/.test(SRC));
 
 // v9.9 事故回归：modules/*.js 会被 build.js 整段塞进主脚本，而 run-tests.js 是
 // 「按名字用正则抠函数体」来跑单测的。注入区里一旦出现同名的函数定义（哪怕在注释里），

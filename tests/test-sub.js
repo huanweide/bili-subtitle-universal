@@ -148,9 +148,9 @@ test('B7 bodyToText：只拼正文，不带时间戳', function () {
 test('C1 activeBody 存在，且「零命中回退全文」（绝不导空文件）', function () {
   ok(/function activeBody\(\)/.test(SRC), '要有 activeBody');
   var body = SRC.slice(SRC.indexOf('function activeBody()'), SRC.indexOf('function activeBody()') + 900);
-  ok(/r\.matched \? r\.body : state\.body/.test(body), '检索零命中必须回退全文');
+  ok(/r\.matched \? r\.body : (?:state|VS)\.body/.test(body), '检索零命中必须回退全文');
   ok(/if \(cut\.length\) b = cut;/.test(body), '区间裁没了也要退回不裁（同样不给空文件）');
-  ok(/if \(state\.searchKw\) \{/.test(body), '空关键词走过滤分支之外');
+  ok(/if \((?:state|VS)\.searchKw\) \{/.test(body), '空关键词走过滤分支之外');
   ok(/SubExport\.shiftBody/.test(body), '要应用时间轴偏移');
 });
 
@@ -187,7 +187,7 @@ test('C5 VTT 导出按钮：HTML 有、JS 有绑定、走 activeBody 与 bodyToV
 test('C6 检索框：HTML 两侧都在，输入即筛，有清除出口', function () {
   ok(/id="bsrFind"/.test(SRC), '要有输入框');
   ok(/id="bsrFindClear"/.test(SRC), '要有清除按钮');
-  ok(/#bsrFind'\)\.value = state\.searchKw/.test(SRC) || /\$\('#bsrFind'\)\.value = state\.searchKw/.test(SRC), 'render 要回填输入框');
+  ok(/\$\('#bsrFind'\)\.value = (?:state|VS)\.searchKw(?:\s*\|\|\s*'')?/.test(SRC) || /#bsrFind'\)\.value = (?:state|VS)\.searchKw(?:\s*\|\|\s*'')?/.test(SRC), 'render 要回填输入框');
   var m = SRC.match(/findInput\.oninput[\s\S]{0,160}?;/);
   ok(!!m && /state\.searchKw = findInput\.value\.trim\(\)/.test(m[0]), '输入要更新 state.searchKw');
   ok(/findClear\.onclick[\s\S]{0,160}state\.searchKw = ''/.test(SRC), '清除要清空关键词');
@@ -215,8 +215,8 @@ test('C8b 行列表渲染正文必须读 content（全脚本 20+ 处构造点的
 
 test('C8c 无字幕时隐藏「⏱ 时间轴」整块（没东西可偏移/裁剪，别挂着）', function () {
   ok(/#bsrAxisToggle/.test(SRC), '要有时间轴折叠标题');
-  ok(/at\.style\.display = state\.body \? '' : 'none'/.test(SRC), '时间轴显隐要跟着 state.body');
-  ok(/if \(ab && !state\.body\) ab\.style\.display = 'none'/.test(SRC), '无字幕时连内容一起收起');
+  ok(/at\.style\.display = (?:state|VS)\.body \? '' : 'none'/.test(SRC), '时间轴显隐要跟着 state.body');
+  ok(/if \(ab\) ab\.style\.display = (?:state|VS)\.body \? '' : 'none'/.test(SRC) || /if \(ab && !(?:state|VS)\.body\) ab\.style\.display = 'none'/.test(SRC), '无字幕时连内容一起收起');
 });
 
 test('C9 快捷键：Alt+S 开合 / Esc 收起 / Ctrl+Enter 取字幕，且输入框内不抢键', function () {
@@ -243,7 +243,7 @@ test('C11 build.js 注册 sub-export 模块', function () {
 });
 
 test('C12 检索框只在有字幕时出现（没取字幕时不摆一个空框）', function () {
-  ok(/fr\.style\.display = state\.body \? 'flex' : 'none'/.test(SRC), '要有字幕才显示');
+  ok(/fr\.style\.display = (?:state|VS)\.body \? 'flex' : 'none'/.test(SRC), '要有字幕才显示');
 });
 
 // ===================== D. v9.10 Markdown / AI 提示词 =====================
@@ -412,7 +412,7 @@ test('G2 偏移输入：有绑定、有回填、非法值归零', function () {
   var m = SRC.slice(SRC.indexOf('shiftInput.oninput'), SRC.indexOf('shiftInput.oninput') + 300);
   ok(/parseFloat\(shiftInput\.value\)/.test(m), '要读输入值');
   ok(/state\.shiftSec = isFinite\(n\) \? n : 0/.test(m), '非法值归零');
-  ok(/si\.value = state\.shiftSec \? String\(state\.shiftSec\) : ''/.test(SRC), 'render 要回填');
+  ok(/si\.value = (?:state|VS)\.shiftSec \? String\((?:state|VS)\.shiftSec\) : ''/.test(SRC), 'render 要回填');
 });
 
 test('G3 「只保留当前位置之后」：读不到播放位置要明说，不能静默啥也不干', function () {

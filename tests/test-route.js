@@ -171,7 +171,8 @@ test('B1 主脚本真的用身份比对，而不是拿整条 href 比对', funct
 });
 
 test('B2 resetForNewVideo 只被 handleRouteChange 调用（换视频的入口收敛到一处）', function () {
-  eq(countOf('resetForNewVideo'), 2, '定义 1 + 调用 1');
+  // v9.17 的注释里也写了这个名字；计数只看代码，注释不算一次调用。
+  eq(countOf('resetForNewVideo', SRC.replace(/\/\*[\s\S]*?\*\//g, '')), 2, '定义 1 + 调用 1（注释不计）');
   ok(/function handleRouteChange\(/.test(SRC), '必须有 handleRouteChange');
   ok(fnBody('handleRouteChange').indexOf('resetForNewVideo') >= 0, 'reset 必须发生在 handleRouteChange 内');
 });

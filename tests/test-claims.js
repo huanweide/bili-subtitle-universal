@@ -187,6 +187,23 @@ claim('README 里宣传的「3 小时长音频」，源码里有对应的长音�
 claim('README 里宣传的「零后端」，源码确实没有 fetch 到外部自有服务',
   /纯前端/.test(README) && !/fetch\('https?:\/\/(?!api\.bilibili|[\w.]*youtube|[\w.]*googlevideo|api\.siliconflow)/.test(SRC));
 
+// ===================== 十一、v9.24 并发转写的对外承诺 =====================
+// 这一组是「宣传了就得有」的典型：README 首屏写着 3 路并发与保序，源码里少一样就是骗人。
+claim('README 宣传的「并发转写」，源码里真有并发池（不是还在 for 循环里串行）',
+  /并发/.test(README) && has('AsrPipeline\\.mapOrdered\\(') && !/for \(var bi = doneCount; bi < batches\.length/.test(SRC));
+claim('README 宣传的「保序提交」，池子的提交语义确实是连续前缀',
+  /保序/.test(README) && has('nextCommit') && has('settledFlags\\[nextCommit\\]'));
+claim('README 宣传的「识别内容不变」，批次切法确实没改（仍是 SEG_BATCH_SEC 攒批）',
+  /逐字节相同|识别内容/.test(README) && has('var SEG_BATCH_SEC = 120') && has('s\\.startSec \\+ s\\.durSec - cur\\.startSec\\) > SEG_BATCH_SEC'));
+claim('README 宣传的「退避重试」，源码里真有指数退避与重试上限',
+  /退避/.test(README) && has('AsrPipeline\\.retryDelay\\(attempt\\)') && has('MAX_TRY = 3'));
+claim('README 宣传的「撞 429 降档」，源码里确实调了 adaptConcurrency',
+  /429/.test(README) && has('AsrPipeline\\.adaptConcurrency\\(asrConc, msg\\)'));
+claim('README 宣传的「静音不送」，源码里确实在送识别前判过静音',
+  /静音/.test(README) && has('SETTINGS\\.asrSkipSilence && AsrPipeline\\.isSilent\\('));
+claim('README 宣传的「并发可调 1/2/3/4/6」，设置面板与落盘都在',
+  /1 \/ 2 \/ 3 \/ 4 \/ 6/.test(README) && has('id="bsrConc"') && has('value="6"') && has("GM_setValue\\('bsr_asr_conc'"));
+
 console.log('----------------------------------------');
 console.log(fail === 0 ? 'PASS ' + pass + '/' + (pass + fail) : 'FAIL ' + fail + ' 项（共 ' + (pass + fail) + '）');
 process.exit(fail === 0 ? 0 : 1);

@@ -12,7 +12,7 @@
 </p>
 
 [![CI](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml/badge.svg)](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml)
-[![version](https://img.shields.io/badge/version-9.19.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
+[![version](https://img.shields.io/badge/version-9.24.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
 [![license](https://img.shields.io/badge/license-MIT-4ecca3)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-86%2F86-3a8ee6)](tests/run-tests.js)
 [![userscript](https://img.shields.io/badge/Tampermonkey-Edge%20%7C%20Chrome%20%7C%20Firefox-7C5CBF)](https://www.tampermonkey.net/)
@@ -52,6 +52,34 @@ $ export
 ```
 
 **The one-line difference**: other tools stop at "grab official subtitles"; this script turns the "no subtitles" dead end into a live path.
+
+---
+
+## Where the speed comes from (v9.24)
+
+A 3-hour video with no subtitles is transcribed in batches of ~2 minutes — 90 batches.
+The old pipeline was one serial ring:
+
+```text
+download batch 1 → decode batch 1 → transcribe batch 1 → save → download batch 2 → …
+```
+
+Downloading, decoding and transcribing have nothing to do with each other, yet they queued up and waited.
+v9.24 splits them into two pools: a **prepare pool** (download + decode + WAV encode, prefetching 2 batches ahead)
+and a **transcribe pool** running 3 batches concurrently (configurable 1 / 2 / 3 / 4 / 6).
+
+| | 90 batches | wall clock in the transcribe stage |
+|---|---|---|
+| Serial (v9.23) | 90 × (download + decode + transcribe) | 90 × transcribe |
+| Concurrent ×3 (v9.24) | ~30 rounds × (download + decode + transcribe) | ~30 × transcribe |
+
+**This is not "trade accuracy for speed":**
+
+- **Batching is untouched** — still ~2 minutes per batch, so the bytes sent to the model are identical to the serial path.
+- **Commits are strictly ordered** — the resume checkpoint (`doneCount`) must be a contiguous number; out-of-order commits would leave a gap in the transcript that can never be refilled. Asserted in `tests/test-asr.js`.
+- **Rate limits back off automatically** — a 429 halves the concurrency on the spot; network hiccups retry with exponential backoff (3 attempts max). Before this, a single hiccup killed the whole run.
+- **Silence is skipped** — a batch that is essentially zero-energy is treated as "nobody spoke here". Saves a request and avoids the well-known Whisper hallucination on silence. Three conservative thresholds must all agree, so quiet speech is never dropped.
+- **No repeated burning of the same error** — three consecutive fatal errors (401 / bad model name / no balance) abort honestly instead of retrying 90 times.
 
 ---
 
@@ -127,6 +155,7 @@ User: open a page embedding player.bilibili.com/player.html
 - **SiteMatch engine** — site & page-shape recognition centralized into one testable table instead of scattered regex; pages with no player are never claimed — claiming but failing to fetch hurts trust more than not claiming. See `modules/site-match.js`.
 - **Four-layer transcription fallback ladder** — segmented decode (preferred, no playback, constant memory) → whole-file upload (≤40MB) → decoded slice (16kHz) → silent-playback recording (last resort); if one path fails, it drops to the next, no single blockage kills it.
 - **Segment resume gate (SegResume)** — every ~2-minute batch of audio is written to disk as soon as transcribed; refresh / misclose / disconnect re-transcribes and skips what's done — **no paying twice**; resume keyed by "BV + P-number + audio URL", valid 24h.
+- **Concurrent pipeline (AsrPipeline)** — prepare (download + decode + WAV) and transcribe form two pools; 3 concurrent batches, committed in batch order. 429 halves the concurrency on the spot, network hiccups retry with exponential backoff, silent batches skip recognition. Batching is unchanged, so **the recognized content is byte-identical to the serial path** — you save waiting, not accuracy. See `modules/asr-pipeline.js`.
 - **Vendor-agnostic layer (AI_PROVIDERS)** — transcription and translation vendors are swappable (SiliconFlow / OpenAI / DeepSeek / OpenRouter / custom OpenAI-compatible endpoint); Key and model editable in settings; DeepSeek is explicitly marked as having no audio endpoint, avoiding a 404 when you click transcribe.
 - **Three-layer quality (TranscriptQuality)** — layer 1 hotword injection (words from the video's own title/description/tags, **free**, no auto-downgrade) → layer 2 LLM correction (off by default, billed per call, rejects the whole batch on any order/item change) → layer 3 punctuation restore + sentence merge + adjacent-duplicate dedup (on by default).
 - **Search-as-scope** — in-subtitle search with multi-word "AND" semantics; when N lines match, copy / TXT / SRT / VTT / AI text / anchored draft all output only the matched lines; when nothing matches it falls back to full text rather than handing you an empty file.
@@ -203,6 +232,7 @@ Result: all consistent (version 9.17.1 · 86 cases)
 | `node tests/test-ui.js` | Dark-mode coverage completeness / FAB visible text / accessibility / interaction feedback |
 | `node tests/test-site.js` | Site & page-shape claim / non-claim list / phishing domains / URL sanitizing |
 | `node tests/test-sub.js` | In-subtitle search / VTT·MD export / shortcuts / click-jump / AI prompt / timeline correction |
+| `node tests/test-asr.js` | Concurrency pipeline: ordered commits / concurrency cap / cancel semantics / backoff retry / rate-limit downshift / silence detection |
 | `node tests/test-claims.js` | Full feature verification matrix: every README claim must point to source evidence |
 | `node tests/test-roundtrip.js` | Export → re-parse round-trip consistency (SRT / VTT written then read back, line-by-line identical) |
 | `node tests/check-docs.js` | Doc-consistency gate: version / test-count drift turns red |
@@ -262,6 +292,7 @@ Open page
 | Claim table | `modules/site-match.js` | Site & page-shape recognition + video-id extraction & sanitizing |
 | Route identity | `modules/route-identity.js` | Decide "did the video change", anchors don't false-trigger |
 | Resume | `modules/seg-resume.js` | Batch write/load/clean, 24h TTL |
+| Concurrent pipeline | `modules/asr-pipeline.js` | Ordered concurrency pool, backoff retry, rate-limit downshift, silence detection |
 | Candidate scorer | `modules/candidate-scorer.js` | Search-result ranking (subtitles first) |
 | Search filter | `modules/search-filter.js` | Bilibili wbi search / YouTube Data API |
 | Quality 3-layer | `modules/transcript-quality.js` | Punctuation restore, sentence merge, dedup |

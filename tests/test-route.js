@@ -236,8 +236,11 @@ test('B9 导出模式设置项：读取 / 保存 / 回填 / 三档选项齐全�
 });
 
 test('B10 主按钮（📋复制 / TXT / SRT）不受导出模式影响：复制纯复制、下载纯下载', function () {
-  var copy = /#bsrCopy'\)\.onclick = function \(\) \{ copyText\(/.test(SRC);
-  ok(copy, '复制按钮必须只 copyText');
+  // v9.24 复制按钮多了一层成功态反馈，断言改成「只调 copyText、绝不调 download」
+  var copyBody = SRC.match(/#bsrCopy'\)\.onclick[\s\S]{0,420}/);
+  ok(!!copyBody, '要能取到复制按钮的处理函数');
+  ok(/copyText\(/.test(copyBody[0]), '复制按钮必须只 copyText');
+  ok(copyBody[0].indexOf('download(') < 0, '复制按钮不许顺手触发下载');
   var txtLine = SRC.match(/#bsrTxt'\)\.onclick[\s\S]{0,220}?;/);
   ok(!!txtLine && txtLine[0].indexOf('download(') >= 0 && txtLine[0].indexOf('copyText') < 0, 'TXT 按钮必须只 download');
 });

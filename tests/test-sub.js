@@ -155,7 +155,8 @@ test('C1 activeBody 存在，且「零命中回退全文」（绝不导空文件
 });
 
 test('C2 复制 / TXT / SRT 三个主按钮都走 activeBody（不是绕过过滤直接拿 state.body）', function () {
-  var copy = SRC.match(/#bsrCopy'\)\.onclick[\s\S]{0,160}?;/);
+  // v9.24 起复制按钮多了一层「复制成功态」反馈，函数体变长，窗口从 160 放宽到 420
+  var copy = SRC.match(/#bsrCopy'\)\.onclick[\s\S]{0,420}/);
   ok(!!copy && /bodyToTxt\(activeBody\(\)/.test(copy[0]), '复制要用 activeBody');
   var txt = SRC.match(/#bsrTxt'\)\.onclick[\s\S]{0,260}?;/);
   ok(!!txt && /bodyToTxt\(activeBody\(\)/.test(txt[0]), 'TXT 要用 activeBody');

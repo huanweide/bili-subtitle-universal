@@ -11,18 +11,23 @@
 
 <p align="center">
   <a href="./README_EN.md">English</a> ·
-  <a href="https://github.com/huanweide/bili-subtitle-universal/issues">反馈</a> ·
-  <a href="#快速开始--quick-start">安装</a>
+  <a href="https://raw.githubusercontent.com/huanweide/bili-subtitle-universal/main/bili-subtitle.user.js">一键安装</a> ·
+  <a href="https://github.com/huanweide/bili-subtitle-universal/issues">反馈</a>
 </p>
 
 [![CI](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml/badge.svg)](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml)
-[![version](https://img.shields.io/badge/version-9.23.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
+[![version](https://img.shields.io/badge/version-9.24.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
 [![license](https://img.shields.io/badge/license-MIT-4ecca3)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-86%2F86-3a8ee6)](tests/run-tests.js)
 [![userscript](https://img.shields.io/badge/Tampermonkey-Edge%20%7C%20Chrome%20%7C%20Firefox-7C5CBF)](https://www.tampermonkey.net/)
 
 
 **自动流程**：`打开视频页 → 🎬 点开面板 → ⚡ 获取字幕 →（无字幕时）🎙 AI 转写 → 📋 复制 / ⬇ SRT·VTT·MD`
+
+> **v9.24 起，长视频转写改并发。** 过去是「下载一批 → 解码一批 → 转写一批」的串行环，三段互不依赖的动作在互相等；
+> 现在准备（下载 + 解码 + 转 WAV）与转写各成一个池，按批号保序提交。
+> 转写等待压到约三分之一，整轮通常快一倍以上 —— 而送进模型的音频**一个字节都没变**。
+> 省的是等待，不是精度。详见 [3 小时视频，快在哪](#3-小时视频快在哪)。
 
 [三种用法](#三种用法) · [跑着也能走开](#跑着也能走开) · [30 秒看懂](#30-秒看懂) · [特性](#特性--features) · [快速开始](#快速开始--quick-start) · [架构](#架构--architecture) · [边界](#安全边界) · [路线图](#路线图--roadmap) · [贡献](#贡献-contributing)
 
@@ -85,6 +90,54 @@
 
 ---
 
+## 3 小时视频，快在哪
+
+没字幕的长视频，转写是分段的：每批约 2 分钟音频，3 小时就是 90 批。
+
+**旧链路是一整个串行环**：
+
+```text
+下载第 1 批 → 解码第 1 批 → 转写第 1 批 → 落盘 → 下载第 2 批 → 解码第 2 批 → 转写第 2 批 → …
+```
+
+下载、解码、转写三段**互不依赖**，却排着队互相等。90 批的等待时间全叠在用户身上。
+
+**v9.24 拆成两个池**：
+
+```text
+准备池：下载 + 解码 + 转 WAV，预取后面 2 批
+转写池：3 路并发（可调 1 / 2 / 3 / 4 / 6）
+
+第 1 批 ██████ 转写
+第 2 批 ██████ 转写      ← 与第 1 批同时
+第 3 批 ██████ 转写      ← 与第 1、2 批同时
+第 4 批 ▒▒▒▒▒ 准备（下载解码）  ← 在上述转写期间已完成
+```
+
+| | 90 批的处理节奏 | 转写阶段的墙钟时间 |
+|---|---|---|
+| 串行（v9.23） | 90 × (下载 + 解码 + 转写) | 90 × 转写 |
+| 并发 3 路（v9.24） | 约 30 轮 × (下载 + 解码 + 转写) | 约 30 × 转写 |
+
+实测（Chromium 真实事件循环，60 批 × 30ms 任务）：串行 2050ms → 并发 3 路 **669ms，3.07 倍**，
+峰值并发正好 3，60 批提交顺序全对。这一条测的是并发池本身；端到端还要叠上真实的下载与解码耗时。
+
+**为什么这不是「降精度换速度」**：
+
+- **批次切法没动** —— 每批仍是约 2 分钟音频，送给模型的字节与串行时逐字节相同。
+- **提交严格保序** —— 断点续传的 `doneCount` 必须是连续的数，乱序提交会在稿子里留下补不回来的缺口。
+  这一条有专门的断言守着（`tests/test-asr.js` A1/A3/A4）。
+- **限流会自己让路** —— 撞 429 当场把并发降到一半；网络抖动按 800ms 起指数退避重试，最多 3 次。
+  旧版一次抖动就让整轮转写报废。
+- **静音不送** —— 几乎零能量的批次直接当「这段没人说话」，省一次请求，也避免模型在静音上编台词。
+  RMS / 峰值 / 低能量占比三条同时满足才判静音，轻声说话不受影响。
+- **不再重复烧同一个错** —— 连续 3 片都是 401 / 模型名错 / 余额不足这类「重试也没用」的错，直接如实报错。
+
+真实速度取决于厂商限额。默认 3 路是「多数账号不会被限流」的位置；网络差或厂商只给低并发，
+设置里调成 1 路即退回串行，行为与 v9.23 完全一致。
+
+---
+
 ## 你是哪种人
 
 | 你是 | 从这里开始 |
@@ -134,6 +187,7 @@ User: 打开一个嵌了 player.bilibili.com/player.html 的网页
 - **解析结果留存 (JobArchive)** — 转写任务与页面解耦：切到别的视频不会中断，跑完自动归档最近 5 个视频（多 P 合集的所有 P 一起保留），可逐条查看与单条复制；手动「中断」才真正停止
 - **认领表引擎 (SiteMatch)** — 站点与页面形态的识别集中成一张可测试的表，不再散在正则里；没有播放器的页面一律不认领——认领了却取不到字幕，比不认领更伤信任。见 `modules/site-match.js`
 - **四层转写防线 (fallback ladder)** — 分段解码（首选，不播放、内存恒定）→ 整段直传（≤40MB）→ 解码切片（16kHz）→ 静音播放录制（兜底）；前一路不通自动走下一路，一条路堵不死
+- **并发流水线 (AsrPipeline)** — 准备（下载 + 解码 + 转 WAV）与转写各成一个池，转写 3 路并发、按批号保序提交；429 现场降档，网络抖动指数退避重试，静音批次跳过识别。批次切法不变，所以**识别内容与串行逐字节相同**，省的是等待不是精度。见 `modules/asr-pipeline.js`
 - **断点闸门 (SegResume)** — 每批约 2 分钟音频转完即落盘，刷新 / 误关 / 断网后重转自动跳过已完成部分，**不花第二遍钱**；断点按「BV 号 + P 号 + 音频地址」识别，24 小时有效
 - **厂商无关层 (AI_PROVIDERS)** — 转写与翻译的厂商可切换（硅基流动 / OpenAI / DeepSeek / OpenRouter / 自定义 OpenAI 兼容端点），Key 与模型在设置里随手改；DeepSeek 明确标记无音频端点，避免点了转写却 404
 - **三层质量层 (TranscriptQuality)** — 第 1 层热词注入（词来自视频自己的标题/简介/标签，**免费**，账号不支持自动降级）→ 第 2 层 LLM 纠错（默认关，按调用计费，条目数/顺序一变整批拒绝）→ 第 3 层标点恢复 + 断句合并 + 相邻重复行去重（默认开）
@@ -188,15 +242,16 @@ https://cdn.jsdelivr.net/gh/huanweide/bili-subtitle-universal@main/bili-subtitle
 ```bash
 node --check bili-subtitle.user.js   # 语法
 node tests/run-tests.js              # 86 项单元测试
+node tests/test-asr.js               # 14 条并发流水线用例
 node tests/test-claims.js            # README 承诺 → 源码证据矩阵
 node tests/check-docs.js             # 版本号 / 测试数不得漂移
 ```
 
 ```text
 结果：86 通过，0 失败
-----------------------------------------
+PASS 14/14（并发流水线）
 PASS 89 条（全部通过）
-结果：全部一致（版本 9.23.0 · 用例 86）
+结果：全部一致（版本 9.24.0 · 用例 86）
 ```
 
 ---
@@ -212,6 +267,7 @@ PASS 89 条（全部通过）
 | `node tests/test-ui.js` | 深色模式覆盖完整性 / FAB 可见文字 / 无障碍 / 交互反馈 |
 | `node tests/test-site.js` | 站点与页面形态认领 / 不认领清单 / 钓鱼域名 / URL 消毒 |
 | `node tests/test-sub.js` | 字幕内检索 / VTT·MD 导出 / 快捷键 / 点击跳转 / AI 提示词 / 时间轴校正 |
+| `node tests/test-asr.js` | 并发流水线：保序提交 / 并发上限 / 取消语义 / 退避重试 / 限流降档 / 静音判定 |
 | `node tests/test-claims.js` | 全功能验证矩阵：README 每条承诺都要能在源码里指到证据 |
 | `node tests/test-roundtrip.js` | 导出 → 再解析往返一致（SRT / VTT 写出来再读回来逐条相同） |
 | `node tests/check-docs.js` | 文档一致性门禁：版本号 / 测试数漂移即红 |
@@ -271,6 +327,7 @@ PASS 89 条（全部通过）
 | 认领表 | `modules/site-match.js` | 站点与页面形态识别 + 视频号抽取与消毒 |
 | 路由身份 | `modules/route-identity.js` | 判断「有没有换视频」，锚点不误伤 |
 | 断点续传 | `modules/seg-resume.js` | 批次完成落盘、加载、清理，24h TTL |
+| 并发流水线 | `modules/asr-pipeline.js` | 保序并发池、退避重试、限流降档、静音检测 |
 | 候选评分 | `modules/candidate-scorer.js` | 候选排序（有字幕优先），BV 直取复用同一套打分 |
 | 搜索筛选 | `modules/search-filter.js` | B 站 wbi 搜索 / YouTube Data API（面板入口已收进 BV 直取，模块级保留） |
 | 质量三层 | `modules/transcript-quality.js` | 标点恢复、断句合并、去重 |

@@ -13,6 +13,11 @@ if ($LASTEXITCODE -ne 0) { throw "语法检查失败，已中止" }
 Write-Host "[2/5] 单测 / 文档一致性 / 宣传断言" -ForegroundColor Cyan
 node tests/run-tests.js
 if ($LASTEXITCODE -ne 0) { throw "单测失败，已中止" }
+# v9.24：并发流水线与接线守卫进发布链——新门禁不进链，就等于以后没人跑
+node tests/test-asr.js
+if ($LASTEXITCODE -ne 0) { throw "并发流水线用例失败，已中止" }
+node tests/test-wiring.js
+if ($LASTEXITCODE -ne 0) { throw "接线守卫失败（模块有定义没调用方），已中止" }
 node tests/check-docs.js
 if ($LASTEXITCODE -ne 0) { throw "文档不一致（版本号/用例数），已中止" }
 node tests/test-claims.js

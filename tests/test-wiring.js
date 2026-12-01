@@ -169,8 +169,18 @@ check('读断点带全视频标识（bvid + cid + url，少一个就对不上断
   /SegResume\.loadResume\(GM_getValue, Date\.now\(\), (?:state|S)\.bvid \|\| '', (?:state|S)\.cid, url\)/.test(SRC));
 check('读存储整体包 try（存储 API 出问题不挡住转写，大不了从头来）',
   /try \{[\s\S]{0,80}resume = SegResume\.loadResume/.test(SRC));
-check('续传从断点批开始（for 起点是 doneCount，不是 0）',
-  /for \(var bi = doneCount; bi < batches\.length; bi\+\+\)/.test(SRC));
+check('续传从断点批开始（队列从 doneCount 起，不是 0）',
+  /for \(var qi = doneCount; qi < batches\.length; qi\+\+\) queue\.push\(qi\)/.test(SRC));
+// v9.24：并发之后「顺序」从 for 循环的天然属性变成必须显式保证的约束。
+// 少了这一层，断点 doneCount 会跳号，稿子里留下补不回来的缺口。
+check('并发转写走保序池（AsrPipeline.mapOrdered，不是 Promise.all 乱序）',
+  /await AsrPipeline\.mapOrdered\(queue,/.test(SRC) && !/Promise\.all\(queue/.test(SRC));
+check('失败批之后断点不再往前推（resumeSafe 一旦为假就停推）',
+  /resumeSafe = false;/.test(SRC) && /if \(resumeSafe\) \{[\s\S]{0,120}SegResume\.saveResume/.test(SRC));
+check('转写带退避重试（不是一次失败就整轮报废）',
+  /async function transcribeWithRetry\(/.test(SRC) && /AsrPipeline\.isRetryable\(msg\)/.test(SRC));
+check('静音批次跳过识别（省请求 + 防模型在静音上编台词）',
+  /SETTINGS\.asrSkipSilence && AsrPipeline\.isSilent\(mono\)/.test(SRC));
 check('每批完成即落盘（成功路径 + 失败路径共 2 处，中断才不丢）',
   countOf('SegResume.saveResume') >= 2, '实际 ' + countOf('SegResume.saveResume') + ' 处');
 check('整批解码全失败不记 done（下次续传重试该批，不留永久缺口）',

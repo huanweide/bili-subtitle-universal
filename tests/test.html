@@ -58,7 +58,12 @@ window.GM_xmlhttpRequest = function (opts) {
 
       // 测试 2：音频管线（从真实源码提取 renderChunk/wavFromBuffer/decodeAudio）
       var src = await fetch('/bili-subtitle.user.js').then(function (r) { return r.text(); });
-      var code = extractFunc(src, 'decodeAudio') + '\n' + extractFunc(src, 'renderChunk') + '\n' + extractFunc(src, 'wavFromBuffer');
+      // v9.24 修：decodeAudio 里用到的 DECODE_RATE 定义在源码更靠后的位置，
+      // 只抠函数体会把它落成未定义变量 —— 这一页从 v8.x 起就因此红在 2.2 步，
+      // 而 CI 只看 node 测试，谁也没发现。常量必须一起带进来。
+      var rateDecl = src.match(/var DECODE_RATE\s*=\s*\d+;/);
+      var code = (rateDecl ? rateDecl[0] : 'var DECODE_RATE = 16000;') + '\n' +
+        extractFunc(src, 'decodeAudio') + '\n' + extractFunc(src, 'renderChunk') + '\n' + extractFunc(src, 'wavFromBuffer');
       var scope = new Function(code + '\n; return { decodeAudio: decodeAudio, renderChunk: renderChunk, wavFromBuffer: wavFromBuffer };')();
 
       // 2.1 生成 2 秒 440Hz 正弦（44.1kHz 双声道）
@@ -99,12 +104,17 @@ window.GM_xmlhttpRequest = function (opts) {
       if (document.getElementById('bsrUnlock')) pass('设置 UI：解锁播放按钮已渲染'); else fail('缺少 #bsrUnlock');
 
       // 测试 4：probeMime / decodeAudio 对损坏数据抛错（不静默）
-      var code2 = extractFunc(src, 'probeMime') + '\n' + extractFunc(src, 'decodeAudio');
+      // v9.24 修假绿：这里同样漏了 DECODE_RATE，导致「任何数据都会抛错」，断言必然通过。
+      // 现在常量一起注入，并额外断言错误不是「变量未定义」——那属于脚本 bug，不是数据问题。
+      var code2 = (rateDecl ? rateDecl[0] : 'var DECODE_RATE = 16000;') + '\n' +
+        extractFunc(src, 'probeMime') + '\n' + extractFunc(src, 'decodeAudio');
       var scope2 = new Function(code2 + '\n; return { probeMime: probeMime, decodeAudio: decodeAudio };')();
       var bad = new Blob([new TextEncoder().encode('this is definitely not audio data at all .....')], { type: 'audio/mp4' });
       var threw = false, errMsg = '';
       try { await scope2.decodeAudio(bad); } catch (e) { threw = true; errMsg = String(e && e.message || e); }
-      if (threw) pass('decodeAudio 损坏数据正确抛错（' + errMsg.slice(0, 40) + '…）'); else fail('decodeAudio 损坏数据未抛错');
+      if (threw && !/is not defined/.test(errMsg)) pass('decodeAudio 损坏数据正确抛错（' + errMsg.slice(0, 40) + '…）');
+      else if (threw) fail('decodeAudio 抛的是脚本 bug 而不是解码错误：' + errMsg.slice(0, 60));
+      else fail('decodeAudio 损坏数据未抛错');
       // probeMime 对损坏数据返回 null（不至于误判后二次尝试死循环）
       var probeNull = await bad.arrayBuffer().then(function (ab) { return scope2.probeMime(ab); });
       if (probeNull === null) pass('probeMime 损坏数据返回 null'); else fail('probeMime 损坏数据应返回 null，实际 ' + probeNull);

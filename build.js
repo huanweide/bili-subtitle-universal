@@ -10,6 +10,7 @@ const modules = [
   { file: 'search-filter.js', init: 'var SearchFilter = createSearchFilterModule();' },
   { file: 'transcript-quality.js', init: 'var TranscriptQuality = createTranscriptQualityModule();' },
   { file: 'seg-resume.js', init: 'var SegResume = createSegResumeModule();' },
+  { file: 'asr-pipeline.js', init: 'var AsrPipeline = createAsrPipelineModule();' },
   { file: 'route-identity.js', init: 'var RouteIdentity = createRouteIdentityModule();' },
   { file: 'site-match.js', init: 'var SiteMatch = createSiteMatchModule();' },
   { file: 'sub-export.js', init: 'var SubExport = createSubExportModule();' }

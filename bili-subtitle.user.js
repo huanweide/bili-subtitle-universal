@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         全网视频字幕提取 · AI 转写版
 // @namespace    https://github.com/huanweide/bili-subtitle
-// @version      9.23.0
+// @version      9.24.0
 // @description  在任意网页视频上悬浮按钮，一键提取字幕：B站官方字幕（WBI 签名）、YouTube 字幕、任意站点的 WebVTT 字幕；无字幕时自动 AI 语音转写（可切厂商：硅基流动 SenseVoice / OpenAI / DeepSeek / OpenRouter / 自定义 OpenAI 兼容端点，Key 与模型均可在设置里改）；解析结果留存：切换视频不再中断正在跑的转写，完成后自动归档最近 5 个视频，可逐条查看与复制；搜索页贴 BV 号/链接可「远程直取」字幕（不跳页），多 P 合集会列出每个分 P，点哪个取哪个。
 // @author       ReTri
 // @icon         https://www.bilibili.com/favicon.ico
@@ -927,6 +927,245 @@
   }
   var SegResume = createSegResumeModule();
   /**
+   * ASR 并发流水线的纯逻辑层（v9.24）。
+   *
+   * 背景：分段转写原本是「下载一批 → 解码一批 → 转写一批 → 落盘 → 下一批」的串行环。
+   * 3 小时音频约 90 批，每批的等待时间叠起来就是十几分钟，而其中真正占 CPU/网络的是
+   * 三段互不依赖的动作：下载、解码、转写。串行等于让三段互相等。
+   *
+   * 这里只解决「怎么并发」和「什么错误值得重试」，不碰 DOM、不碰 GM API：
+   * 1. mapOrdered —— 并发执行、**按输入顺序提交**。时间轴与断点续传语义都依赖
+   *    「第 N 批就是第 N 批」，乱序提交会把这层语义破坏成随机顺序。
+   * 2. retryDelay —— 指数退避 + 抖动。并发提上去以后，同一秒撞上 429 的概率同步变高，
+   *    固定间隔重试会形成同步风暴（所有 worker 一起等、一起撞）。
+   * 3. isRetryable —— 只有「可能下次就好」的错误才重试。4xx（除 429）重试一百次也是 4xx，
+   *    白烧配额还拖长用户等待。
+   * 4. isSilent —— 纯静音/纯音乐的批次直接跳过转写。这既省一次请求，也避免模型在
+   *    静音段「听」出并不存在的台词（whisper 系在静音上的幻觉是出名的问题）。
+   *    阈值取得极保守：只有几乎零能量才判静音，宁可多送一次也不误杀轻声说话。
+   */
+  function createAsrPipelineModule() {
+    // ---------------- 保序并发 ----------------
+  
+    /**
+     * 按输入顺序提交结果的并发执行器。
+     *
+     * @param {Array} items        输入数组，长度必须已知（时间轴要靠索引对齐）
+     * @param {number|Function} concurrency 并发上限；传函数则每次调度现读一次，
+     *        这样「撞了 429 降一档」能立刻生效，不用把整个池子重建
+     * @param {Function} worker    (item, index) => Promise<any>
+     * @param {Object} [hooks]
+     *   @param {Function} [hooks.onSettle]  (index, value, error) 每当「连续前缀」推进一格时调用
+     *   @param {Function} [hooks.isStopped] () => boolean 返回 true 则不再领新任务
+     *   @param {Function} [hooks.onStart]   (index) 任务开始
+     * @returns {Promise<{results:Array, errors:Array, stopped:boolean, settled:number}>}
+     *
+     * 为什么要「连续前缀」而不是「谁先完成谁先回调」：
+     * 断点续传存的是 doneCount（已完成到第几批），它必须是一个连续的数。
+     * 如果第 5 批先于第 3 批完成就先把 doneCount 写成 6，第 3 批一旦失败，
+     * 断点里就留下一个永远补不回来的缺口，而用户完全看不出来。
+     */
+    function mapOrdered(items, concurrency, worker, hooks) {
+      var hook = hooks || {};
+      var n = items ? items.length : 0;
+      var results = new Array(n);
+      var errors = new Array(n);
+      var settledFlags = new Array(n);
+      var nextStart = 0;
+      var nextCommit = 0;
+      var stopped = false;
+      var settled = 0;
+  
+      function isStopped() {
+        if (stopped) return true;
+        if (typeof hook.isStopped === 'function' && hook.isStopped()) { stopped = true; return true; }
+        return false;
+      }
+  
+      // 连续前缀推进：只有在 nextCommit 这一格有结果时才回调，保证顺序
+      function flush() {
+        while (nextCommit < n && settledFlags[nextCommit]) {
+          var idx = nextCommit;
+          if (typeof hook.onSettle === 'function') hook.onSettle(idx, results[idx], errors[idx]);
+          nextCommit++;
+          settled++;
+        }
+      }
+  
+      return new Promise(function (resolve) {
+        if (!n) { resolve({ results: [], errors: [], stopped: false, settled: 0 }); return; }
+  
+        // 现读并发上限：数字直接夹，函数每次调用都重新取值
+        function limitNow() {
+          var raw = (typeof concurrency === 'function') ? concurrency() : concurrency;
+          return Math.max(1, Math.min(Math.floor(Number(raw)) || 1, n));
+        }
+  
+        function pick() {
+          while (nextStart < n) {
+            var i = nextStart++;
+            if (isStopped()) return -1;
+            return i;
+          }
+          return -1;
+        }
+  
+        function runOne(i) {
+          if (typeof hook.onStart === 'function') { try { hook.onStart(i); } catch (e) {} }
+          var p;
+          try { p = Promise.resolve(worker(items[i], i)); }
+          catch (e) { p = Promise.reject(e); }
+          return p.then(function (v) {
+            results[i] = v;
+            settledFlags[i] = true;
+          }, function (e) {
+            errors[i] = e || new Error('未知错误');
+            settledFlags[i] = true;
+          });
+        }
+  
+        var running = 0;
+        function pump() {
+          while (running < limitNow()) {
+            var i = pick();
+            if (i < 0) break;
+            running++;
+            runOne(i).then(function () {
+              running--;
+              flush();
+              if (nextCommit >= n) { resolve({ results: results, errors: errors, stopped: stopped, settled: settled }); return; }
+              if (isStopped()) {
+                // 停下时不再领新任务，但已完成的连续前缀仍要提交（用户取消也要保住已转的内容）
+                flush();
+                if (running === 0) resolve({ results: results, errors: errors, stopped: true, settled: settled });
+                return;
+              }
+              pump();
+            });
+          }
+          if (running === 0 && nextCommit < n && isStopped()) {
+            flush();
+            resolve({ results: results, errors: errors, stopped: true, settled: settled });
+          }
+        }
+        pump();
+      });
+    }
+  
+    // ---------------- 重试策略 ----------------
+  
+    var BASE_DELAY = 800;
+    var MAX_DELAY = 8000;
+  
+    /**
+     * 第 attempt 次重试前等多久（attempt 从 0 起）。
+     * 指数退避 + 确定性抖动：抖动系数由 attempt 自身算出，不依赖 Math.random，
+     * 这样测试可断言，而同一批 worker 之间仍会错开（它们传的 attempt 不同）。
+     */
+    function retryDelay(attempt) {
+      var a = Math.max(0, Math.floor(Number(attempt) || 0));
+      // 抖动乘在「未封顶」的基数上，最后统一夹到上限：
+      // 反过来先封顶再乘抖动，会让第 6 次（8000×1.0）比第 5 次（8000×1.3）还短，
+      // 退避就不再是退避了。
+      var raw = BASE_DELAY * Math.pow(2, a);
+      var jitter = 1 + ((a * 37) % 31) / 100;   // 1.00 ~ 1.30
+      return Math.min(MAX_DELAY, Math.round(raw * jitter));
+    }
+  
+    var RETRYABLE_PAT = /(HTTP\s*(?:429|5\d\d))|(网络|超时|timeout|network|ECONNRESET|ETIMEDOUT|socket|aborted|failed to fetch)|(rate\s*limit|too\s*many\s*requests)/i;
+    var FATAL_PAT = /(HTTP\s*4\d\d)|(401|403)|(Authentication|api[ -]?key|Unauthorized|Forbidden)|(没有语音转写端点|模型.*不存在|model.*not.*found)|(文件大小|过大|过长|too\s+(big|long))/i;
+  
+    /**
+     * 这个错误值不值得重试。
+     * 判定顺序很关键：先认「一定没救」的（4xx / 鉴权 / 超限），再认「也许下次就好」的。
+     * 反过来会让 413（文件太大）被当作可重试，白白多烧三次超时。
+     */
+    function isRetryable(message) {
+      var msg = String(message == null ? '' : message);
+      if (!msg) return false;
+      if (FATAL_PAT.test(msg)) {
+        // 429 是 4xx 里唯一值得退避的：它明说「稍后再来」
+        return /HTTP\s*429|rate\s*limit|too\s*many\s*requests/i.test(msg);
+      }
+      if (RETRYABLE_PAT.test(msg)) return true;
+      return false;
+    }
+  
+    /** 撞 429 时把并发降一档（最低 1），其余情况不变。 */
+    function adaptConcurrency(cur, message) {
+      var c = Math.max(1, Math.floor(Number(cur) || 1));
+      if (/HTTP\s*429|rate\s*limit|too\s*many\s*requests/i.test(String(message || ''))) {
+        return Math.max(1, Math.floor(c / 2));
+      }
+      return c;
+    }
+  
+    // ---------------- 静音判定 ----------------
+  
+    var DEFAULT_OPTS = { rmsFloor: 0.0016, peakFloor: 0.012, minRatio: 0.995 };
+  
+    /**
+     * 判断一段 PCM（Float32，-1..1）是不是「几乎全静音」。
+     *
+     * 为什么用双阈值：只看 RMS 会把「很轻但连续的人声」判成静音（-50dBFS 的耳语 RMS 就极低）；
+     * 只看峰值会因为一个键盘敲击声而放行整段静音。
+     * 所以要求 RMS 低 **且** 峰值低 **且** 低能量样本占比高，三条同时满足才算静音。
+     * 阈值默认取得比正常人声低一档（-56dBFS 量级），宁可多送一次请求。
+     */
+    function isSilent(pcm, opts) {
+      if (!pcm || !pcm.length) return true;
+      var o = opts || {};
+      var rmsFloor = (o.rmsFloor == null) ? DEFAULT_OPTS.rmsFloor : o.rmsFloor;
+      var peakFloor = (o.peakFloor == null) ? DEFAULT_OPTS.peakFloor : o.peakFloor;
+      var minRatio = (o.minRatio == null) ? DEFAULT_OPTS.minRatio : o.minRatio;
+  
+      var n = pcm.length;
+      // 大段音频只抽样：判定静音不需要每一个样本，1/16 采样误差远小于阈值余量
+      var step = n > 262144 ? 16 : 1;
+      var sum = 0, peak = 0, count = 0, quiet = 0;
+      for (var i = 0; i < n; i += step) {
+        var v = pcm[i];
+        if (v !== v) continue;             // NaN 当 0 处理
+        var a = v < 0 ? -v : v;
+        if (a > peak) peak = a;
+        sum += v * v;
+        count++;
+        if (a < 0.002) quiet++;
+      }
+      if (!count) return true;
+      var rms = Math.sqrt(sum / count);
+      if (peak > peakFloor) return false;
+      if (rms > rmsFloor) return false;
+      return (quiet / count) >= minRatio;
+    }
+  
+    /**
+     * 并发度按音频时长自适应：
+     * 短音频（< 6 分钟）批数少，开高并发只是把请求堆在网关前排队，收益接近零；
+     * 长音频批数多，并发的边际收益才显出来。
+     */
+    function planConcurrency(cap, totalBatches) {
+      var c = Math.max(1, Math.floor(Number(cap) || 1));
+      var n = Math.max(0, Math.floor(Number(totalBatches) || 0));
+      if (n <= 3) return 1;          // 3 批以内：串行最省心，也避免首批就撞限流
+      if (n <= 8) return Math.min(c, 2);
+      return c;
+    }
+  
+    return {
+      mapOrdered: mapOrdered,
+      retryDelay: retryDelay,
+      isRetryable: isRetryable,
+      adaptConcurrency: adaptConcurrency,
+      isSilent: isSilent,
+      planConcurrency: planConcurrency,
+      BASE_DELAY: BASE_DELAY,
+      MAX_DELAY: MAX_DELAY,
+      DEFAULT_OPTS: DEFAULT_OPTS
+    };
+  }
+  var AsrPipeline = createAsrPipelineModule();
+  /**
    * 路由身份识别（v9.6）。
    *
    * 背景：脚本用「location.href 变了没」判断用户是不是换了一条视频。B 站的评论区时间戳、
@@ -1662,6 +1901,14 @@
     asrModel: GM_getValue('bsr_asr_model', 'FunAudioLLM/SenseVoiceSmall'),
     asrLongMode: GM_getValue('bsr_asr_longmode', 'auto'),
     asrPlayRate: GM_getValue('bsr_asr_playrate', 4),
+    // v9.24 转写并发数：同一时刻最多几批音频在识别服务上跑。
+    // 默认 3 —— 长音频（90 批）约 3 倍提速；网络差/厂商限流时调到 1 即退回串行。
+    // 注意「批次切分」没变（仍是每批约 2 分钟），所以并发不改变每一批送进去的音频，
+    // 识别质量与串行完全一致：省的是等待，不是精度。
+    asrConcurrency: GM_getValue('bsr_asr_conc', 3),
+    // v9.24 静音批次跳过识别：纯音乐/静音段直接当「这段没人说话」，省一次请求，
+    // 也避免模型在静音上「听」出并不存在的台词。阈值极保守，轻声说话不受影响。
+    asrSkipSilence: GM_getValue('bsr_asr_skip_silence', true),
     translateTo: GM_getValue('bsr_translate_to', 'none'),
     translateModel: GM_getValue('bsr_translate_model', 'Qwen/Qwen2.5-72B-Instruct'),
     // v9.2 转写质量三层提升：①热词注入（免费）②标点恢复+断句+相邻去重（免费）③LLM 轻量纠错（付费·默认关）
@@ -1698,6 +1945,8 @@
       GM_setValue('bsr_asr_model', SETTINGS.asrModel);
       GM_setValue('bsr_asr_longmode', SETTINGS.asrLongMode);
       GM_setValue('bsr_asr_playrate', SETTINGS.asrPlayRate);
+      GM_setValue('bsr_asr_conc', SETTINGS.asrConcurrency);
+      GM_setValue('bsr_asr_skip_silence', SETTINGS.asrSkipSilence);
       GM_setValue('bsr_translate_to', SETTINGS.translateTo);
       GM_setValue('bsr_translate_model', SETTINGS.translateModel);
       GM_setValue('bsr_hotwords_on', SETTINGS.hotwordsOn);
@@ -2777,6 +3026,49 @@
     return text;
   }
 
+  // ===================== v9.24 转写运行时：并发 / 重试 / 静音跳过 =====================
+  // 为什么要这一层：旧链路是「下载一批 → 解码一批 → 转写一批 → 落盘 → 下一批」的串行环，
+  // 三段互不依赖的动作互相等。3 小时音频约 90 批，等待时间全叠在一起。
+  // 现在：准备（下载+解码+转 WAV）与转写各自成池、按批号保序提交。
+  // 质量不变 —— 每批送给模型的音频与串行时逐字节相同，省的是等待，不是精度。
+  var asrConc = 3;          // 本轮实际生效的并发（撞 429 会现场降档，成功不回弹：宁可慢一点也别再被限流）
+  var asrSkipped = 0;       // 本轮跳过的静音批数（界面要如实说，不能让用户以为是漏转）
+  var asrRetries = 0;       // 本轮重试次数（诊断用）
+
+  function asrConcurrencyCap() {
+    var v = Math.floor(Number(SETTINGS.asrConcurrency) || 1);
+    return Math.max(1, Math.min(6, v));
+  }
+  function resetAsrRuntime(batches) {
+    asrConc = AsrPipeline.planConcurrency(asrConcurrencyCap(), batches || 0);
+    asrSkipped = 0;
+    asrRetries = 0;
+  }
+
+  // 带退避重试的单批转写。只有「可能下次就好」的错误才重试：
+  // 401/403/413 重试一百次还是同一个错，白烧配额还拖长等待。
+  async function transcribeWithRetry(blob, fileName, label) {
+    var MAX_TRY = 3;
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await transcribeWav(blob, fileName);
+      } catch (e) {
+        var msg = String((e && e.message) || e);
+        // 限流是唯一会改变并发度的错误：降到一半，剩下的批次仍在跑（降档不是罢工）
+        var next = AsrPipeline.adaptConcurrency(asrConc, msg);
+        if (next < asrConc) {
+          asrConc = next;
+          log('识别服务限流，并发降到 ' + asrConc);
+        }
+        if (attempt >= MAX_TRY - 1 || !AsrPipeline.isRetryable(msg)) throw e;
+        asrRetries++;
+        var wait = AsrPipeline.retryDelay(attempt);
+        log('第 ' + (label || '?') + ' 批识别失败（' + msg.slice(0, 90) + '），' + wait + 'ms 后重试 ' + (attempt + 2) + '/' + MAX_TRY);
+        await sleep(wait);
+      }
+    }
+  }
+
   // ===================== 转写响应 → 字幕段（v9.16.2 重点修「谎报成功」） =====================
   // 硅基流动 / OpenRouter / OpenAI 默认返回的都是 JSON：{"text":"......"}。
   // 旧代码把它整个丢给 parseSrt → 一条都解析不出来 → 落到 splitTextByTime，
@@ -2973,30 +3265,48 @@
         S.asr.chunks = [];
         for (var i = 0; i < chunks; i++) S.asr.chunks.push({ i: i, start: i * chunkDur, state: 'queued' });
         render();
-        // 流水线：转写第 N 片的同时预渲染第 N+1 片（渲染快、转写慢，重叠省时间）
-        var nextStart = 0;
-        var next = renderChunk(audioBuf, 0, Math.min(chunkDur, dur), 16000);
-        for (var i2 = 0; i2 < chunks; i2++) {
-          if (asrStop(S, myGen)) break;
-          markChunk(S, i2, 'working');
-          var rendered = await next;
-          if (i2 + 1 < chunks) {
-            nextStart = (i2 + 1) * chunkDur;
-            next = renderChunk(audioBuf, nextStart, Math.min(chunkDur, dur - nextStart), 16000);
+        // v9.24 并发：渲染（OfflineAudioContext 重采样）与转写各自成池。
+        // 旧版只把「渲染下一片」和「转写这一片」叠在一起，转写仍是逐片排队；
+        // 现在渲染预取 2 片、转写并发 asrConc 路，提交仍按片号顺序。
+        resetAsrRuntime(chunks);
+        S.asr.conc = asrConc;
+        var renderCache = {};
+        function renderAt(ci) {
+          if (!renderCache[ci]) {
+            var st = ci * chunkDur;
+            var p = renderChunk(audioBuf, st, Math.min(chunkDur, dur - st), 16000);
+            p.catch(function () {});
+            renderCache[ci] = p;
           }
-          if (!rendered) { markChunk(S, i2, 'fail'); S.asr.done = i2 + 1; updateEta(S, i2 + 1); render(); continue; }
+          return renderCache[ci];
+        }
+        var cidx = [];
+        for (var ci0 = 0; ci0 < chunks; ci0++) cidx.push(ci0);
+        var fatalErr = null, failStreak = 0;
+
+        await AsrPipeline.mapOrdered(cidx, function () { return asrConc; }, async function (i2) {
+          if (fatalErr) throw fatalErr;
+          if (asrStop(S, myGen)) throw new Error('__bsr_stopped__');
+          // 预渲染：转写这一片的同时，把后面两片先重采样出来
+          for (var k2 = 1; k2 <= 2; k2++) { if (i2 + k2 < chunks) renderAt(i2 + k2); }
+          var rendered = await renderAt(i2);
+          if (asrStop(S, myGen)) throw new Error('__bsr_stopped__');
+          if (!rendered) return { failed: true };
+          // 静音片跳过：省一次请求，也避免模型在静音上编台词
+          if (SETTINGS.asrSkipSilence) {
+            try {
+              if (AsrPipeline.isSilent(rendered.getChannelData(0))) return { silent: true };
+            } catch (eS) {}
+          }
           var wav = wavFromBuffer(rendered);
           var text = null;
           try {
-            text = await transcribeWav(wav, 'chunk.wav');
+            text = await transcribeWithRetry(wav, 'chunk.wav', i2 + 1);
           } catch (e) {
             if (/(size|large|exceed|limit|too\s+(big|long)|文件大小|过大|过长)/i.test(e.message)) {
               // 该片超限：对半拆小递归重转
               var sub = await splitProcess(S, audioBuf, i2 * chunkDur, Math.min(chunkDur, dur - i2 * chunkDur), 0);
-              markChunk(S, i2, 'done');
-              S.asr.done = i2 + 1; updateEta(S, i2 + 1); render();
-              body = body.concat(sub);
-              continue;
+              return { segs: sub || [] };
             }
             throw e;
           }
@@ -3004,11 +3314,43 @@
           // 旧代码把片起点直接传进 splitTextByTime 又加了一次偏移 = 时间戳整体翻倍后移。
           var segs = asrToSegments(text, 0, Math.min(chunkDur, dur - i2 * chunkDur));
           segs.forEach(function (s) { s.from += i2 * chunkDur; s.to += i2 * chunkDur; });
-          markChunk(S, i2, 'done');
-          body = body.concat(segs);
-          S.asr.preview = body.slice(-40);   // 实时字幕流：边转边长
-          S.asr.done = i2 + 1; updateEta(S, i2 + 1); render();
-        }
+          return { segs: segs };
+        }, {
+          isStopped: function () { return asrStop(S, myGen); },
+          onStart: function (pos) {
+            var i2 = cidx[pos];
+            markChunk(S, i2, 'working');
+            S.asr.phase = 'AI 转写（分片' + (asrConc > 1 ? ' · ' + asrConc + ' 路并发' : '') + '）';
+            render();
+          },
+          onSettle: function (pos, res, err) {
+            var i2 = cidx[pos];
+            delete renderCache[i2];
+            if (err) {
+              var msg = String(err && err.message || err);
+              if (msg === '__bsr_stopped__') return;
+              markChunk(S, i2, 'fail');
+              S.asr.done = i2 + 1; updateEta(S, i2 + 1); render();
+              // 熔断：连续 3 片都是「重试也没用」的错（401 / 模型名错 / 余额不足），
+              // 再跑下去只是把同一个错误重复几十遍。抛出去让整轮如实报错。
+              if (!AsrPipeline.isRetryable(msg)) {
+                failStreak++;
+                if (failStreak >= 3 && !fatalErr) fatalErr = err;
+              }
+              return;
+            }
+            failStreak = 0;
+            if (res && res.silent) asrSkipped++;
+            if (res && res.segs && res.segs.length) body = body.concat(res.segs);
+            markChunk(S, i2, 'done');
+            S.asr.preview = body.slice(-40);   // 实时字幕流：边转边长
+            S.asr.skipped = asrSkipped;
+            S.asr.done = i2 + 1; updateEta(S, i2 + 1); render();
+          }
+        });
+        // 熔断后把最后那个真实错误抛出去（而不是静默返回半份稿子）
+        if (fatalErr) throw fatalErr;
+        renderCache = {};
         }
       }
 
@@ -3274,68 +3616,143 @@
       return out;
     }
 
-    for (var bi = doneCount; bi < batches.length; bi++) {
-      if (asrStop(S, myGen)) break;
-      var b = batches[bi];
-      if (S.asr.chunks[bi]) S.asr.chunks[bi].state = 'working';
-      S.asr.phase = '分段解码中（第 ' + (bi + 1) + '/' + batches.length + ' 批，每批约 ' + Math.round(SEG_BATCH_SEC / 60) + ' 分钟音频）';
-      S.asr.progress = null;
-      render();
-
-      var raws = await fetchBatch(b.items);
-      if (asrStop(S, myGen)) break;
-
-      // 逐片解码（每片 = 说明书 + 该片数据）
-      var decoded = [];
-      var okAll = true;
-      for (var di = 0; di < raws.length; di++) {
-        if (asrStop(S, myGen)) { okAll = false; break; }
-        if (!raws[di]) continue;
-        try {
-          var blob = new Blob([initBuf, raws[di]], { type: 'audio/mp4' });
-          decoded.push(await decodeAudio(blob));
-        } catch (eSeg) {
-          log('第 ' + bi + ' 批第 ' + di + ' 片解码失败', eSeg);
+    // 并发下载一批分片
+    // 并发转写时把「批内分片并发」压到 3：3 路转写 × 4 路下载 = 12 条连接同时打一个主机，
+    // 浏览器对同源连接本就有上限，压过头只会互相排队，不如留带宽给识别服务上传。
+    var segFetchConc = SEG_CONCURRENCY;
+    async function fetchBatch(items) {
+      var out = new Array(items.length), idx = 0;
+      async function worker() {
+        while (idx < items.length) {
+          if (asrStop(S, myGen)) return;
+          var i = idx++;
+          out[i] = await fetchRange(url, items[i].off, items[i].off + items[i].size - 1);
         }
       }
-      if (!okAll || asrStop(S, myGen)) break;
-      if (!decoded.length) {
-        if (S.asr.chunks[bi]) S.asr.chunks[bi].state = 'fail';
-        S.asr.done = bi + 1;
-        // v9.4：整批解码全失败，不把这批记成「已完成」——下次续传重试这批。
-        // 否则一个网络抖动就会在 3 小时稿子里留下永久缺口，而用户毫无知觉。
-        try { SegResume.saveResume(GM_setValue, Date.now(), S.bvid || '', S.cid, url, bi, segsAll); } catch (eW) {}
-        render();
-        continue;
+      var ws = [];
+      for (var w = 0; w < Math.min(segFetchConc, items.length); w++) ws.push(worker());
+      await Promise.all(ws);
+      return out;
+    }
+
+    // ===================== v9.24 流水线：准备与转写重叠 =====================
+    // 旧链路是一整个串行环：下载这批 → 解码这批 → 转写这批 → 落盘 → 下一批。
+    // 三段动作互不依赖，串行等于让它们互相等。现在拆成两个池：
+    //   · 准备池（下载 + 解码 + 静音检测 + 转 WAV）：预取后面 2 批，跑在当前批的转写期间
+    //   · 转写池：并发 asrConc 路，429 时现场降档
+    // 提交严格按批号顺序（AsrPipeline.mapOrdered 的连续前缀语义），
+    // 因为断点续传的 doneCount 必须是连续的——乱序提交会在稿子里留下补不回来的缺口。
+    resetAsrRuntime(batches.length - doneCount);
+    segFetchConc = asrConc > 1 ? 3 : SEG_CONCURRENCY;
+    S.asr.conc = asrConc;
+    S.asr.skipped = 0;
+
+    var STOP_ERR = '__bsr_stopped__';
+    var prepCache = {};   // 批号 -> Promise<{ wav } | { silent } | { failed }>
+
+    function prepareBatch(bi) {
+      if (prepCache[bi]) return prepCache[bi];
+      var b = batches[bi];
+      var p = (async function () {
+        if (asrStop(S, myGen)) throw new Error(STOP_ERR);
+        var raws = await fetchBatch(b.items);
+        if (asrStop(S, myGen)) throw new Error(STOP_ERR);
+        // 逐片解码（每片 = 说明书 + 该片数据）
+        var decoded = [];
+        for (var di = 0; di < raws.length; di++) {
+          if (asrStop(S, myGen)) throw new Error(STOP_ERR);
+          if (!raws[di]) continue;
+          try {
+            var blob = new Blob([initBuf, raws[di]], { type: 'audio/mp4' });
+            decoded.push(await decodeAudio(blob));
+          } catch (eSeg) {
+            log('第 ' + bi + ' 批第 ' + di + ' 片解码失败', eSeg);
+          }
+        }
+        if (!decoded.length) return { failed: true };
+        var mono = toMono(decoded);
+        // 纯静音 / 纯音乐：直接当「这段没人说话」，省一次请求，也避免模型在静音上编台词
+        if (SETTINGS.asrSkipSilence && AsrPipeline.isSilent(mono)) return { silent: true };
+        return { wav: pcm16kToWav(mono) };
+      })();
+      p.catch(function () {});   // 预取失败不许变成「未处理的 Promise 拒绝」污染控制台
+      prepCache[bi] = p;
+      return p;
+    }
+
+    var queue = [];
+    for (var qi = doneCount; qi < batches.length; qi++) queue.push(qi);
+    var resumeSafe = true;   // 出现过失败批之后，断点不再往前推（否则会留下永久缺口）
+
+    await AsrPipeline.mapOrdered(queue, function () { return asrConc; }, async function (bi) {
+      // 预取：转写这一批的时候，让后面两批先下载解码
+      for (var k = 1; k <= 2; k++) {
+        if (bi + k < batches.length) prepareBatch(bi + k);
       }
-
-      var mono = toMono(decoded);
-      var wav = pcm16kToWav(mono);
-      var txt = await transcribeWav(wav, 'seg.wav');
-      if (asrStop(S, myGen)) break;
-
+      var prep = await prepareBatch(bi);
+      if (asrStop(S, myGen)) throw new Error(STOP_ERR);
+      if (prep.failed) return { failed: true };
+      if (prep.silent) return { silent: true };
+      var txt = await transcribeWithRetry(prep.wav, 'seg.wav', bi + 1);
+      if (asrStop(S, myGen)) throw new Error(STOP_ERR);
       // 0 基窗口：批起点由下面统一加上（sidx 给的精确时间）
+      var b = batches[bi];
       var segs = asrToSegments(txt, 0, b.endSec - b.startSec);
       segs.forEach(function (x) { x.from += b.startSec; x.to += b.startSec; });   // 批起点是 sidx 给的精确时间
-      segsAll = segsAll.concat(segs);
-      if (S.asr.chunks[bi]) S.asr.chunks[bi].state = 'done';
-      S.asr.done = bi + 1;
-      S.asr.preview = segsAll.slice(-40);
-      // v9.4：每批完成即落盘。增长式数组每批全量写一次（3 小时约百批、终稿约
-      // 250KB，总量可接受），换来的是任何时刻中断都不丢已完成部分。
-      // 空批（纯音乐段）也算已完成——没有内容可重做。
-      try {
-        if (!SegResume.saveResume(GM_setValue, Date.now(), S.bvid || '', S.cid, url, bi + 1, segsAll)) {
-          log('断点数据超过大小上限，本轮不再保存断点（不影响本次转写）');
+      return { segs: segs };
+    }, {
+      isStopped: function () { return asrStop(S, myGen); },
+      onStart: function (pos) {
+        var bi = queue[pos];
+        markChunk(S, bi, 'working');
+        S.asr.phase = '分段转写中（' + (asrConc > 1 ? asrConc + ' 路并发' : '逐批') +
+          '，第 ' + (bi + 1) + '/' + batches.length + ' 批，每批约 ' + Math.round(SEG_BATCH_SEC / 60) + ' 分钟音频）';
+        S.asr.progress = null;
+        render();
+      },
+      onSettle: function (pos, res, err) {
+        var bi = queue[pos];
+        delete prepCache[bi];
+        if (err) {
+          var msg = String(err && err.message || err);
+          if (msg === STOP_ERR) return;      // 取消：已完成的照常提交，正在跑的静默收尾
+          if (S.asr.chunks[bi]) S.asr.chunks[bi].state = 'fail';
+          S.asr.done = bi + 1;
+          resumeSafe = false;
+          // 不把这批记成「已完成」——下次续传重试这批。
+          try { SegResume.saveResume(GM_setValue, Date.now(), S.bvid || '', S.cid, url, bi, segsAll); } catch (eW) {}
+          log('第 ' + (bi + 1) + ' 批转写失败（' + msg.slice(0, 100) + '），已跳过；断点停在这一批之前，下次会重跑');
+          render();
+          return;
         }
-      } catch (eW) { log('断点保存失败（不影响本次转写）', eW); }
-      // v9.22：同一时刻记一条「任务进度」，跨视频/重开浏览器后还能找到它
-      try {
-        GM_setValue('bsr_task_v1', JSON.stringify({ bvid: S.bvid || '', cid: S.cid || '', title: S.title || document.title,
-          url: location.href, done: bi + 1, total: S.asr.chunks.length, at: Date.now() }));
-      } catch (eT) {}
-      render();
-    }
+        if (res && res.silent) asrSkipped++;
+        if (res && res.segs && res.segs.length) segsAll = segsAll.concat(res.segs);
+        if (S.asr.chunks[bi]) S.asr.chunks[bi].state = 'done';
+        S.asr.done = bi + 1;
+        S.asr.skipped = asrSkipped;
+        S.asr.preview = segsAll.slice(-40);
+        // v9.4：每批完成即落盘。增长式数组每批全量写一次（3 小时约百批、终稿约
+        // 250KB，总量可接受），换来的是任何时刻中断都不丢已完成部分。
+        // 空批（纯音乐段）也算已完成——没有内容可重做。
+        if (resumeSafe) {
+          try {
+            if (!SegResume.saveResume(GM_setValue, Date.now(), S.bvid || '', S.cid, url, bi + 1, segsAll)) {
+              log('断点数据超过大小上限，本轮不再保存断点（不影响本次转写）');
+            }
+          } catch (eW) { log('断点保存失败（不影响本次转写）', eW); }
+          // v9.22：同一时刻记一条「任务进度」，跨视频/重开浏览器后还能找到它
+          try {
+            GM_setValue('bsr_task_v1', JSON.stringify({ bvid: S.bvid || '', cid: S.cid || '', title: S.title || document.title,
+              url: location.href, done: bi + 1, total: S.asr.chunks.length, at: Date.now() }));
+          } catch (eT) {}
+        }
+        render();
+      }
+    });
+
+    if (asrSkipped) log('本轮跳过 ' + asrSkipped + ' 个静音批次（没有语音内容，不算漏转）');
+    if (asrRetries) log('本轮发生 ' + asrRetries + ' 次网络重试（已全部补齐）');
+    prepCache = {};
 
     // 只有整轮跑完才清断点。用户主动取消走的是 asrStop break，到不了这个判断，
     // 断点原样保留——那正是续传存在的意义。留一个「全部完成」的 stale 断点没有
@@ -4217,18 +4634,24 @@
       navigator.clipboard.writeText(code).then(function () { toast('邀请码已复制：' + code); }, function () { fallbackCopy(code, function () { toast('邀请码已复制：' + code); }); });
     } else fallbackCopy(code, function () { toast('邀请码已复制：' + code); });
   }
-  function copyText(txt, silent) {
-    if (!txt) return;
-    var done = silent ? function () {} : function () { toast('已复制 ' + txt.replace(/\s/g, '').length + ' 字'); };
+  // v9.24：加可选回调 cb(ok)。按钮要能对「复制成功了没有」回话——
+  // 只弹一个会自动消失的 toast，用户回头再看按钮还是原样，等于没反馈。
+  function copyText(txt, silent, cb) {
+    if (!txt) { if (cb) cb(false); return; }
+    var done = function (ok) {
+      var good = ok !== false;
+      if (!silent) toast(good ? ('已复制 ' + txt.replace(/\s/g, '').length + ' 字') : '复制失败，请手动选择');
+      if (cb) cb(good);
+    };
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(txt).then(done, function () { fallbackCopy(txt, done); });
+      navigator.clipboard.writeText(txt).then(function () { done(true); }, function () { fallbackCopy(txt, done); });
     } else fallbackCopy(txt, done);
   }
   function fallbackCopy(txt, done) {
     var ta = document.createElement('textarea');
     ta.value = txt; ta.style.position = 'fixed'; ta.style.left = '-9999px';
     document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); done(); } catch (e) { toast('复制失败，请手动选择'); }
+    try { document.execCommand('copy'); done(true); } catch (e) { done(false); }
     document.body.removeChild(ta);
   }
   function download(name, content, mime) {
@@ -4512,6 +4935,10 @@
       '.bsr-ops .bsr-cancel:hover{background:#fbe0e0;border-color:#f0c2c2;filter:none}' +
       '#bsr-root #bsrCopy{background:linear-gradient(135deg,#FB7299,#FF6B9D);color:#fff;border-color:transparent;box-shadow:0 2px 10px rgba(251,114,153,.30)}' +
       '#bsr-root #bsrCopy:hover{filter:brightness(1.06)}' +
+      // 复制成功态：按钮自己变色回话，1.2 秒后自己复原（不留下一个「已完成」的假永久状态）
+      '#bsr-root #bsrCopy.done{background:linear-gradient(135deg,#34bb8a,#2aa377);color:#fff;box-shadow:0 2px 10px rgba(52,187,138,.32)}' +
+      // 暗色那条 #bsr-root[data-theme="dark"] #bsrCopy 优先级更高，这里必须同层覆盖，否则深色下按了没反应
+      '#bsr-root[data-theme="dark"] #bsrCopy.done{background:linear-gradient(135deg,#2fa87a,#23875f);color:#fff}' +
       '#bsr-root[data-theme="dark"] .bsr-ops .bsr-c,#bsr-root[data-theme="dark"] .bsr-ops .bsr-t,#bsr-root[data-theme="dark"] .bsr-ops .bsr-s{background:#26262d;color:#cfcfd8;border-color:#35353f}' +
       '#bsr-root[data-theme="dark"] .bsr-ops .bsr-c:hover,#bsr-root[data-theme="dark"] .bsr-ops .bsr-t:hover,#bsr-root[data-theme="dark"] .bsr-ops .bsr-s:hover{background:#2e2e37;border-color:#45454f}' +
       '#bsr-root[data-theme="dark"] .bsr-ops .bsr-cancel{background:#3a2224;color:#ff9a9a;border-color:#4a2b2e}' +
@@ -4550,6 +4977,51 @@
       '.bsr-res{box-shadow:0 1px 3px rgba(0,0,0,.04)}' +
       '#bsr-panel{animation:bsrIn .18s ease-out}' +
       '@keyframes bsrIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}' +
+      // ================= v9.24 视觉精修层 =================
+      // 原则：只增强「正在发生的事」的可见性，不换皮肤。
+      // 面板一年里被打开的次数远多于被夸的次数，加东西的标准是「这一眼少问一个问题」：
+      // 进度条在动、正在转哪片、并发几路、跳过了几段静音——这四件事都要能一眼看见。
+      '.bsr-bar{height:9px;border-radius:6px;box-shadow:inset 0 1px 2px rgba(0,0,0,.07)}' +
+      '.bsr-barfill{position:relative;border-radius:6px;overflow:hidden;transition:width .3s cubic-bezier(.33,1,.68,1)}' +
+      // 流光：让「卡住了」和「在跑」一眼可分。静止的进度条和死掉的进度条长得一样，这是长任务最大的焦虑源。
+      '.bsr-barfill::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 18%,rgba(255,255,255,.6) 50%,transparent 82%);transform:translateX(-110%);animation:bsrSheen 1.7s linear infinite}' +
+      '@keyframes bsrSheen{to{transform:translateX(110%)}}' +
+      // 正在转的那一片：脉冲小点。几十片里到底哪片在跑，靠颜色差异看不出来，靠动才看得出来。
+      '.bsr-chunks .run{position:relative;padding-left:10px}' +
+      '.bsr-chunks .run::before{content:"";position:absolute;left:0;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:#3a8ee6;animation:bsrPulse 1.1s ease-in-out infinite}' +
+      '@keyframes bsrPulse{0%,100%{opacity:.3;transform:scale(.75)}50%{opacity:1;transform:scale(1.3)}}' +
+      '.bsr-chunks .ok{transition:color .2s}' +
+      '.bsr-step{transition:color .2s,border-top-color .2s,transform .2s}' +
+      '.bsr-step.on{transform:translateY(-1px)}' +
+      '.bsr-btn:active{transform:translateY(1px) scale(.985)}' +
+      // 面板阴影分两层：贴边的细影管「浮起来」，大范围柔影管「跟页面分离」。
+      // 单层大阴影在浅色页面上会糊成一团灰边。
+      '#bsr-panel{border-radius:16px;box-shadow:0 2px 8px rgba(0,0,0,.08),0 14px 46px rgba(0,0,0,.22)}' +
+      '#bsr-root[data-theme="dark"] #bsr-panel{box-shadow:0 2px 10px rgba(0,0,0,.5),0 16px 52px rgba(0,0,0,.62)}' +
+      // 字幕行左侧细条：扫读时眼睛沿一条竖线走，比整行变色更省注意力
+      '.bsr-line{position:relative;transition:background .14s}' +
+      '.bsr-line::before{content:"";position:absolute;left:0;top:4px;bottom:4px;width:2px;border-radius:2px;background:transparent;transition:background .14s}' +
+      '.bsr-line:hover::before,.bsr-line.cur::before{background:#FB7299}' +
+      // FAB 悬停光圈：告诉新用户「这个能点」，但不做常驻呼吸（常驻动效在阅读页上是干扰）
+      '#bsr-fab{position:relative}' +
+      '#bsr-fab::after{content:"";position:absolute;inset:-4px;border-radius:27px;border:2px solid rgba(251,114,153,.4);opacity:0;transition:opacity .18s,transform .18s;transform:scale(.96)}' +
+      '#bsr-fab:hover::after{opacity:1;transform:scale(1)}' +
+      // 并发 / 跳段小徽标：如实说明这一轮是怎么跑的
+      '.bsr-conc{display:inline-block;font-size:10px;line-height:1.6;padding:0 5px;border-radius:4px;background:#eef3fd;color:#3a6fc4;margin:0 2px;font-variant-numeric:tabular-nums;white-space:nowrap}' +
+      '.bsr-conc.warn{background:#fff4e5;color:#a06412}' +
+      '#bsr-root[data-theme="dark"] .bsr-conc{background:#1d2734;color:#8ec0f5}' +
+      '#bsr-root[data-theme="dark"] .bsr-conc.warn{background:#332818;color:#e2b062}' +
+      // 窄屏止损：380px 面板在 375px 手机上会把右边顶出屏幕，改成贴底全宽
+      '@media (max-width:480px){' +
+        '#bsr-root{right:8px;bottom:76px;left:8px}' +
+        '#bsr-panel{right:8px;left:8px;width:auto;bottom:132px;max-height:72vh}' +
+        '.bsr-ops .bsr-btn{flex:1 1 calc(50% - 6px)}' +
+      '}' +
+      // 尊重系统「减少动态效果」：动效是加分项，不是必需品
+      '@media (prefers-reduced-motion:reduce){' +
+        '.bsr-barfill::after,.bsr-chunks .run::before,#bsr-panel{animation:none!important}' +
+        '.bsr-btn,.bsr-line,.bsr-step,.bsr-barfill{transition:none!important}' +
+      '}' +
       '</style>' +
       '<button id="bsr-fab" title="字幕提取 · 点开面板（有官方字幕秒取，没字幕可 AI 转写）" aria-label="字幕提取">🎬<span class="lb">字幕</span></button>' +
       '<div id="bsr-panel">' +
@@ -4702,6 +5174,17 @@
       '        <option value="15">15 分钟/片</option>' +
       '        <option value="20">20 分钟/片</option>' +
       '      </select>' +
+      // v9.24 并发转写：分批切法不变（每批仍是 2 分钟音频），只是让多批同时排队识别。
+      // 送进模型的音频与串行逐字节相同，所以这是「省等待」，不是「降精度换速度」。
+      '      <label>转写并发（长视频提速，识别内容不变）</label>' +
+      '      <select id="bsrConc">' +
+      '        <option value="1">单路（最稳，不撞限流）</option>' +
+      '        <option value="2">2 路</option>' +
+      '        <option value="3">3 路（推荐）</option>' +
+      '        <option value="4">4 路（更快，可能撞限流）</option>' +
+      '        <option value="6">6 路（极快，需厂商放宽限额）</option>' +
+      '      </select>' +
+      '      <label class="chk"><input type="checkbox" id="bsrSkipSilence" /> 跳过静音段（纯音乐与静音不送识别）</label>' +
       '      <label>超长视频策略（3 小时级音频防内存爆）</label>' +
       '      <select id="bsrLongMode">' +
       '        <option value="auto">自动（推荐：大音频走播放录制）</option>' +
@@ -4807,7 +5290,20 @@
     root.querySelector('#bsrThemeBtn').onclick = function () { toggleTheme(); };
     root.querySelector('#bsrGet').onclick = function () { getSubtitles(); };
     // v9.9：检索命中时只导命中行（activeBody 已处理「空关键词」与「零命中」两种兜底）
-    root.querySelector('#bsrCopy').onclick = function () { copyText(state.body ? bodyToTxt(activeBody() || []) : getVideoInfoText()); };
+    root.querySelector('#bsrCopy').onclick = function () {
+      var btn = this;
+      copyText(state.body ? bodyToTxt(activeBody() || []) : getVideoInfoText(), false, function (ok) {
+        if (!ok) return;   // 失败由 toast 说，按钮不假报成功
+        if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+        btn.textContent = '✓ 已复制';
+        btn.classList.add('done');
+        clearTimeout(btn._t);
+        btn._t = setTimeout(function () {
+          btn.textContent = btn.dataset.label || '📋 复制';
+          btn.classList.remove('done');
+        }, 1200);
+      });
+    };
     root.querySelector('#bsrTxt').onclick = function () { if (viewState().body) download(safeName(viewState().title) + (viewState().totalPages > 1 ? '_P' + viewState().page : '') + '_' + viewState().lan + '.txt', '\uFEFF' + bodyToTxt(activeBody() || [])); };
     root.querySelector('#bsrSrt').onclick = function () { if (viewState().body) download(safeName(viewState().title) + (viewState().totalPages > 1 ? '_P' + viewState().page : '') + '_' + viewState().lan + '.srt', '\uFEFF' + bodyToSrt(activeBody() || []), 'text/plain;charset=utf-8'); };
     root.querySelector('#bsrVtt').onclick = function () {
@@ -4975,6 +5471,8 @@
       SETTINGS.asrLang = root.querySelector('#bsrAsrLang').value;
       SETTINGS.asrModel = root.querySelector('#bsrAsrModel').value;
       SETTINGS.asrChunkMin = parseInt(root.querySelector('#bsrChunk').value, 10) || 10;
+      SETTINGS.asrConcurrency = parseInt(root.querySelector('#bsrConc').value, 10) || 3;
+      SETTINGS.asrSkipSilence = root.querySelector('#bsrSkipSilence').checked;
       SETTINGS.asrLongMode = root.querySelector('#bsrLongMode').value;
       SETTINGS.asrPlayRate = parseInt(root.querySelector('#bsrPlayRate').value, 10) || 4;
       SETTINGS.translateTo = root.querySelector('#bsrTrans').value;
@@ -5131,6 +5629,8 @@
     root.querySelector('#bsrAsrLang').value = SETTINGS.asrLang;
     root.querySelector('#bsrAsrModel').value = SETTINGS.asrModel;
     root.querySelector('#bsrChunk').value = String(SETTINGS.asrChunkMin);
+    root.querySelector('#bsrConc').value = String(SETTINGS.asrConcurrency || 3);
+    root.querySelector('#bsrSkipSilence').checked = SETTINGS.asrSkipSilence !== false;
     root.querySelector('#bsrLongMode').value = SETTINGS.asrLongMode;
     root.querySelector('#bsrPlayRate').value = String(SETTINGS.asrPlayRate);
     root.querySelector('#bsrTrans').value = SETTINGS.translateTo;
@@ -5255,10 +5755,14 @@
       $('#bsrMeta').innerHTML = line2.join(' · ');
 
       var info = [];
-      if (a.phase) info.push(a.phase);
+      if (a.phase) info.push(escHtml(a.phase));
       if (totalN) info.push(doneN + '/' + totalN + ' 片');
+      // v9.24：并发路数与「跳过的静音段」都要如实说。
+      // 跳过静音如果不说，用户看到 total 比预期少会以为漏转了；说了就是「这段本来没人说话」。
+      if (a.conc > 1 && stg === 'transcribe') info.push('<span class="bsr-conc">⚡ ' + a.conc + ' 路并发</span>');
+      if (a.skipped) info.push('<span class="bsr-conc warn">跳过 ' + a.skipped + ' 段静音</span>');
       info.push('总进度 ' + pct + '%');
-      $('#bsrBarInfo').textContent = info.join(' · ');
+      $('#bsrBarInfo').innerHTML = info.join(' · ');
 
       // 实时字幕流：边转边显示，看得见内容在长
       var live = $('#bsrLive');

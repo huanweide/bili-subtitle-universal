@@ -14,7 +14,12 @@ http.createServer(function (req, res) {
   const fp = path.join(root, p);
   fs.readFile(fp, function (err, data) {
     if (err) { res.writeHead(404); res.end('not found: ' + p); return; }
-    res.writeHead(200, { 'Content-Type': mime[path.extname(fp)] || 'application/octet-stream' });
+    // 灰度页跑在 8765 同源；真机冒烟时页面在 bilibili.com 上，要把脚本/模块拉过来，
+    // 所以放开 CORS（只读本地静态文件，无凭据，无副作用）
+    res.writeHead(200, {
+      'Content-Type': mime[path.extname(fp)] || 'application/octet-stream',
+      'Access-Control-Allow-Origin': '*'
+    });
     res.end(data);
   });
 }).listen(PORT, function () {

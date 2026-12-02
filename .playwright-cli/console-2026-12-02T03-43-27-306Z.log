@@ -1,7 +1,0 @@
-[     710ms] [WARNING] The `position-visibility: anchors-visible` value has been deprecated. Please use the singular `anchor-visible` instead. See https://chromestatus.com/feature/5136123851571200 for more information. @ https://www.youtube.com/watch?v=kJQP7kiw5Fk:19
-[     718ms] [WARNING] Manifest: property 'migrate_from' ignored, manifest must specify an 'id' property in order to receive a migration. @ https://www.youtube.com/manifest.webmanifest:0
-[    1149ms] [INFO] LegacyDataMixin will be applied to all legacy elements.
-Set `_legacyUndefinedCheck: true` on element class to enable. @ https://www.youtube.com/s/_/ytmainappweb/_/js/k=ytmainappweb.kevlar_base.en_US.Sk1VRvQDOLw.es5.O/am=AAAAACAAAACAAEgJ/d=1/br=1/rs=AGKMywESLZABO8AWiTCcB3fTnLmuqm4F9w/m=kevlar_base_module,kevlar_main_module,kevlar_base_sync_mod_chunk:13595
-[    1367ms] [ERROR] Failed to load resource: net::ERR_CONNECTION_CLOSED @ https://static.doubleclick.net/instream/ad_status.js:0
-[    1987ms] [WARNING] The powerPreference option is currently ignored when calling requestAdapter() on Windows. See https://crbug.com/369219127 @ :0
-[    2094ms] [INFO] Banner not shown: beforeinstallpromptevent.preventDefault() called. The page must call beforeinstallpromptevent.prompt() to show the banner. @ https://www.youtube.com/watch?v=kJQP7kiw5Fk:0

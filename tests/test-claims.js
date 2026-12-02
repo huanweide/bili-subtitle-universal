@@ -204,6 +204,16 @@ claim('README 宣传的「静音不送」，源码里确实在送识别前判过
 claim('README 宣传的「并发可调 1/2/3/4/6」，设置面板与落盘都在',
   /1 \/ 2 \/ 3 \/ 4 \/ 6/.test(README) && has('id="bsrConc"') && has('value="6"') && has("GM_setValue\\('bsr_asr_conc'"));
 
+// ===================== 十二、v9.25 YouTube 播放器录制的对外承诺 =====================
+claim('README 宣传的「YouTube 播放器录制」，源码里 recordEl 与元素模式真实存在',
+  /播放器录制/.test(README) && has('recordEl: function') && has('opts\\.el') && has('recorderAsr\\(S, null, \\{ el:'));
+claim('README 宣传的「录完原样奉还」，确实保存并恢复了播放位置/倍速/播放态',
+  /原样奉还/.test(README) && has('savedState = \\{ t: audio\\.currentTime') && has('restoreFn'));
+claim('README 宣传的「广告段丢弃并补偿时间轴」，gap 记账真的在',
+  /广告段/.test(README) && has("querySelector\\('\\.ad-showing'\\)") && has('adGap'));
+claim('README 宣传的「起点修正」，切片起点确实加了 recStart',
+  /起点修正|偏移/.test(README) && has('recStart \\+ cursorOrig \\+ adGap'));
+
 console.log('----------------------------------------');
 console.log(fail === 0 ? 'PASS ' + pass + '/' + (pass + fail) : 'FAIL ' + fail + ' 项（共 ' + (pass + fail) + '）');
 process.exit(fail === 0 ? 0 : 1);

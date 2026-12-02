@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         全网视频字幕提取 · AI 转写版
 // @namespace    https://github.com/huanweide/bili-subtitle
-// @version      9.24.0
+// @version      9.25.0
 // @description  在任意网页视频上悬浮按钮，一键提取字幕：B站官方字幕（WBI 签名）、YouTube 字幕、任意站点的 WebVTT 字幕；无字幕时自动 AI 语音转写（可切厂商：硅基流动 SenseVoice / OpenAI / DeepSeek / OpenRouter / 自定义 OpenAI 兼容端点，Key 与模型均可在设置里改）；解析结果留存：切换视频不再中断正在跑的转写，完成后自动归档最近 5 个视频，可逐条查看与复制；搜索页贴 BV 号/链接可「远程直取」字幕（不跳页），多 P 合集会列出每个分 P，点哪个取哪个。
 // @author       ReTri
 // @icon         https://www.bilibili.com/favicon.ico
@@ -2512,7 +2512,16 @@
       if (!merged.length) throw new Error('字幕内容为空');
       return merged;
     },
-    getAudio: async function () { return null; } // YouTube 音频需解流媒体签名，暂不支持
+    // 音频是带签名分片流，取不下来（v9.25 起不再试图取）——但页面播放器在播，
+    // 借它录：静音倍速播一遍，抓 PCM 转写。recordEl 返回 null = 页面没有可录的播放器。
+    getAudio: async function () { return null; },
+    recordEl: function () {
+      try {
+        var v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+        if (!v || !v.duration || !isFinite(v.duration) || v.duration <= 0) return null;
+        return v;
+      } catch (e) { return null; }
+    }
   };
 
   // ---------- 通用 HTML5 ----------
@@ -3159,14 +3168,28 @@
     try {
       var ad = S.adapter;
       var audioUrl = ad.getAudio ? await ad.getAudio() : null;
-      if (!audioUrl) {
-        var hint = (ad.id === 'youtube') ? 'YouTube 音频需解流媒体签名，暂不支持 AI 转写（请使用 YouTube 官方/自动字幕）'
+      var blob = null;
+      var body = [];
+      // v9.25 元素录制路（YouTube）：音频流带签名取不下来，但页面播放器在播——借它录。
+      // 静音倍速播一遍、抓 PCM 转写；命中这条路时 blob 相关的下载/解码/分段全部跳过。
+      if (!audioUrl && typeof ad.recordEl === 'function' && ad.recordEl()) {
+        if (asrStop(S, myGen)) { if (myGen === asrGen) finishAsr(S); return; }
+        S.asr.stage = 'record';
+        S.asr.phase = '🎧 借用页面播放器录制（静音倍速，期间请勿操作播放器）';
+        S.asr.progress = 0;
+        render();
+        body = (await recorderAsr(S, null, { el: ad.recordEl() })) || [];
+        if (asrStop(S, myGen)) { if (myGen === asrGen) finishAsr(S); return; }
+      } else if (!audioUrl) {
+        var hint = (ad.id === 'youtube') ? '页面上没有可录制的播放器（视频还没开始播）。先让视频播起来，再点 AI 转写'
           : (ad.id === 'html5' ? '该视频使用流媒体播放，无法直接取音频（请改用带直链视频或官方字幕的页面）' : '该站点不支持音频转写');
         throw new Error(hint);
       }
+
+      if (blob) {
       if (asrStop(S, myGen)) { if (myGen === asrGen) finishAsr(S); return; }
       S.asr.phase = '下载音频'; S.asr.progress = 0; S.asr.stage = 'download'; render();
-      var blob = S.audioBlob || await downloadAudio(S, audioUrl);
+      blob = S.audioBlob || await downloadAudio(S, audioUrl);
       S.audioBlob = blob;
       if (asrStop(S, myGen)) { if (myGen === asrGen) finishAsr(S); return; }
 
@@ -3187,11 +3210,10 @@
       S.asr.sizeMB = S.audioSizeMB;
       S.asr.ch = S.audioCh;
       render();
-
-      var body = [];
+      }   // end if (blob) —— 元素录制路不走下载/解码/选路，直接带着 body 进收尾段
 
       // ① 音频不大（≤25MB）：整段直传（原始格式，不解码，快）
-      if (blob.size <= MAX_SINGLE) {
+      if (blob && blob.size <= MAX_SINGLE) {
         S.asr.stage = 'transcribe';
         S.asr.phase = 'AI 转写（整段直传）'; S.asr.total = 1; S.asr.done = 0; render();
         try {
@@ -3206,7 +3228,7 @@
 
       // ② v9.0 优先：B站 dash 音频带分片目录（sidx），走「逐片下载 + 逐片解码」快路
       // 内存只占当前一片（几十 KB）、不用播放、时间戳来自分片目录（精确到毫秒级起点），3 小时音频也不怕
-      if (!body.length) {
+      if (!body.length && blob) {
         var segBody = null;
         if (SETTINGS.asrLongMode !== 'record') {
           try {
@@ -3228,7 +3250,7 @@
       }
 
       // ③ 分段路不通时：优先「整体解码分片」（秒级）；解码失败或音频超大自动降级「播放录制」（稳）
-      if (!body.length) {
+      if (!body.length && blob) {
         var audioBuf = null;
         var useRec = shouldUseRecord(blob, S.audioDurSec, S.audioCh);
         if (!useRec) {
@@ -3768,7 +3790,7 @@
   // ===================== 播放录制兜底通道（decode 失败 / 超大音频自动启用） =====================
   // 原理：隐藏 audio 元素按倍速播放，captureStream 捕获其输出 → 同上下文实时重采样 16kHz 单声道
   // → 攒够一片就转写（时间戳 ×倍速还原真实时间）。内存 O(单片)，与视频总长无关，3 小时也能跑。
-  var recRef = { audio: null, actx: null, url: '', unlockResolve: null };
+  var recRef = { audio: null, actx: null, url: '', unlockResolve: null, el: null, elMute: null, elSrc: null, workletReady: false };
 
   // AudioWorklet 抓音处理器：内联成字符串、用 Blob 加载，保持「单个油猴脚本」形态，不额外分发文件。
   // 它跑在音频独立线程，主线程再卡也不丢采样点（旧版 ScriptProcessor 跑在主线程，页面一卡就断一段声音）。
@@ -3797,13 +3819,24 @@
     '}',
     'registerProcessor("bsr-tap", BsrTap);'
   ].join('\n');
-  function stopRecorder() {
+  function stopRecorder(elMode, restoreFn) {
     var r = recRef;
+    if (elMode) {
+      // 借来的播放器：只摘事件、恢复原状、解除静音。
+      // 绝不能碰 r.el.src（那是页面播放器的流）也不能 close 音频图——
+      // 元素只能被接管一次，图关了用户视频就永久哑了，下次转写也没法再录。
+      try { if (r.el) { r.el.onended = null; r.el.onpause = null; } } catch (e) {}
+      if (restoreFn) { try { restoreFn(); } catch (eR) {} }
+      try { if (r.elMute && r.actx && r.actx.state !== 'closed') r.elMute.gain.setTargetAtTime(1, r.actx.currentTime, 0.15); } catch (eM) {}
+      r.el = null; r.elMute = null;
+      if (r.unlockResolve) { var u2 = r.unlockResolve; r.unlockResolve = null; u2(); }
+      return;
+    }
     try { if (r.audio) { r.audio.onended = null; r.audio.onpause = null; r.audio.pause(); try { r.audio.src = ''; } catch (e) {} } } catch (e) {}
     try { if (r.actx) { r.actx.close(); } } catch (e) {}
     if (r.url) { try { URL.revokeObjectURL(r.url); } catch (e) {} }
     if (r.unlockResolve) { var u = r.unlockResolve; r.unlockResolve = null; u(); }
-    r.audio = null; r.actx = null; r.url = '';
+    r.audio = null; r.actx = null; r.url = ''; r.workletReady = false;
   }
   function pcm16kToWav(mono16k) {
     if (!mono16k || !mono16k.length) return null;
@@ -3811,50 +3844,86 @@
     return wavFromBuffer(fake);
   }
 
-  async function recorderAsr(S, blob) {
+  // 播放录制：三种入口共用同一条管线 ——
+  // ① blob（B 站/通用站：下载到的音频文件）
+  // ② opts.el（YouTube：页面播放器本身。音频是带签名分片流取不下来，但元素在播，抓它）
+  // 元素模式的两个坑都实测过：
+  //   · createMediaElementSource 每个元素只能被一个 AudioContext 接管一次 → ctx 必须复用，不能每次关；
+  //   · 接管之后元素的出声永远走这张音频图 → 录完把静音增益渐变回 1，用户还能继续看视频，而不是永久哑巴。
+  async function recorderAsr(S, blob, opts) {
     var myGen = asrGen;
     if (asrStop(S, myGen)) return [];
     var RATE = Math.max(1, Math.min(16, SETTINGS.asrPlayRate || 4));
     var chunkSecOrig = Math.min((SETTINGS.asrChunkMin || 10) * 60, 720); // 单片原时长 ≤12min，wav 体积受控
     var segsAll = [];
+    var elMode = !!(opts && opts.el);
 
     var Ctor = window.AudioContext || window.webkitAudioContext;
     if (!Ctor) { throw new Error('当前浏览器不支持 Web Audio，无法转写'); }
-    var ctx = new Ctor();
+    // 元素模式复用上次那张图（元素只能接管一次）；blob 模式每次新建、用完即关
+    var ctx = (elMode && recRef.actx && recRef.actx.state !== 'closed') ? recRef.actx : new Ctor();
     recRef.actx = ctx;
     // 保险：AudioContext 可能因浏览器自动播放策略处于 suspended，那样音频图不推进、一个采样点都收不到
     if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (eRs) {} }
-    var audio = new Audio();
-    recRef.audio = audio;
-    audio.preload = 'auto';
-    recRef.url = URL.createObjectURL(blob);
-    audio.src = recRef.url;
 
-    var totalDur = await new Promise(function (res) {
-      var t = setTimeout(function () { res(audio.duration || 0); }, 8000);
-      audio.onloadedmetadata = function () { clearTimeout(t); res(audio.duration || 0); };
-      audio.onerror = function () { clearTimeout(t); res(0); };
-    });
-    if (!(totalDur > 0)) { stopRecorder(); throw new Error('播放器无法读取该音频（格式不受支持或文件损坏）'); }
-    if (asrStop(S, myGen)) { stopRecorder(); return []; }
+    var audio, restoreFn = null;
+    var savedState = null;
+    if (elMode) {
+      audio = opts.el;
+      recRef.el = audio;
+      // 记住用户原来的位置 / 倍速 / 静音态，录完恢复——这是「借」用户的播放器，不是抢
+      savedState = { t: audio.currentTime || 0, paused: audio.paused, rate: audio.playbackRate || 1, muted: audio.muted };
+      restoreFn = function () {
+        try { audio.playbackRate = savedState.rate; } catch (eR1) {}
+        try { audio.muted = savedState.muted; } catch (eR2) {}
+        try { if (isFinite(savedState.t) && savedState.t > 0) audio.currentTime = savedState.t; } catch (eR3) {}
+        if (!savedState.paused) { try { audio.play().catch(function () {}); } catch (eR4) {} }
+      };
+    } else {
+      audio = new Audio();
+      recRef.audio = audio;
+      audio.preload = 'auto';
+      recRef.url = URL.createObjectURL(blob);
+      audio.src = recRef.url;
+    }
+
+    var totalDur = elMode
+      ? (audio.duration > 0 ? audio.duration : 0)
+      : await new Promise(function (res) {
+          var t = setTimeout(function () { res(audio.duration || 0); }, 8000);
+          audio.onloadedmetadata = function () { clearTimeout(t); res(audio.duration || 0); };
+          audio.onerror = function () { clearTimeout(t); res(0); };
+        });
+    if (!(totalDur > 0)) { stopRecorder(elMode, restoreFn); throw new Error('播放器无法读取该音频（格式不受支持或文件损坏）'); }
+    if (asrStop(S, myGen)) { stopRecorder(elMode, restoreFn); return []; }
     // v8.2.0 三处升级：①改用 createMediaElementSource 接管音频输出（数据直接进 Web Audio 图，比 captureStream 稳）
     // ②末端接一个增益 0 的节点 —— 播放照常推进，扬声器一声不出（不会再听到倍速怪声）
     // ③抓数据从 ScriptProcessor 换成 AudioWorklet（音频独立线程，页面卡顿也不丢帧），老浏览器自动退回旧写法
     var srcNode = null;
     try { srcNode = ctx.createMediaElementSource(audio); } catch (eMe) { srcNode = null; }
+    if (!srcNode && elMode) {
+      // 元素已被上一次转写接管过（同一元素只能接管一次）：srcNode 走缓存，而不是报错赶走用户
+      try { srcNode = recRef.elSrc && recRef.elSrc.get(audio) ? recRef.elSrc.get(audio) : null; } catch (eG) { srcNode = null; }
+      if (!srcNode) { stopRecorder(elMode, restoreFn); throw new Error('该页面播放器已被占用（可能是别的扩展接管了音频），无法录制转写'); }
+    }
     if (!srcNode) {
       if (typeof audio.captureStream !== 'function' && typeof audio.mozCaptureStream !== 'function' && typeof audio.msCaptureStream !== 'function') {
-        stopRecorder(); throw new Error('当前浏览器不支持音频抓取（播放录制兜底），请用最新 Chrome / Edge');
+        stopRecorder(elMode, restoreFn); throw new Error('当前浏览器不支持音频抓取（播放录制兜底），请用最新 Chrome / Edge');
       }
       // 这条路上元素的输出没被 Web Audio 接管，图内的静音节点管不到它 → 必须直接把元素音量关掉
       audio.volume = 0;
       var stream = audio.captureStream ? audio.captureStream() : (audio.mozCaptureStream ? audio.mozCaptureStream() : audio.msCaptureStream());
       srcNode = ctx.createMediaStreamSource(stream);
     }
+    if (elMode) {
+      if (!recRef.elSrc) recRef.elSrc = new Map();
+      try { recRef.elSrc.set(audio, srcNode); } catch (eS) {}
+    }
     var muteNode = ctx.createGain();
     muteNode.gain.value = 0;              // ← 静音：播放推进、数据照抓，耳朵听不到
     srcNode.connect(muteNode);
     muteNode.connect(ctx.destination);    // 必须接到出口，浏览器才持续解码、播放位置才推进
+    if (elMode) recRef.elMute = muteNode; // 录完把增益渐变回 1，元素继续出声（不能 close 图，元素只能接管一次）
     var proc = null;
 
     var inRate = ctx.sampleRate || 48000;
@@ -3867,6 +3936,13 @@
     var cursorOrig = 0, lastUi = 0, naturalEnd = false, stopNow = false, pending = [], consumerPromise = null, consumerErr = null;
     var pauseGate = false;   // 背压闸门：切片积压时暂停播放，等转写完再继续（内存不涨）
     var playedToEnd = false; // 是否真的播到音频结尾（决定要不要做时间轴对账）
+    // 元素模式（YouTube）专属：前贴/中插广告不能混进字幕。广告期间丢弃 PCM 并记下时长，
+    // 之后所有切片的起点补上这段 gap——字幕时间轴才不会整体偏后。
+    var adGap = 0, adMark = -1, adActive = false;
+    // 元素模式的起点是「录制开始那一刻的播放位置」，不是 0——
+    // blob 模式录的是完整文件（天然从 0 开始），借来的播放器是从用户正在看的位置接着录的。
+    // 少了这条修正，转出的字幕会整体偏后（偏移 = 开始录制时视频已播的秒数）。
+    var recStart = elMode ? (audio.currentTime || 0) : 0;
 
     // 背压复位：切片消化到 ≤1 片就恢复播放（audio.play() 返回 Promise，必须接住拒绝）
     function maybeResume() {
@@ -3883,13 +3959,14 @@
       var o = 0;
       for (var i = 0; i < outParts.length; i++) { merged.set(outParts[i], o); o += outParts[i].length; }
       var wavDurSec = total / 16000;
-      pending.push({ samples: merged, startOrig: cursorOrig, wavDur: wavDurSec, kk: RATE });
+      pending.push({ samples: merged, startOrig: recStart + cursorOrig + adGap, wavDur: wavDurSec, kk: RATE });
       cursorOrig += wavDurSec * RATE;
       outParts = []; outLen = 0; outBlk = null; outBlkN = 0;
     }
 
     // 统一的「收货」入口：ch0/ch1 是一个数据块里的左右声道（单声道时 ch1 传 null）
     function feedPcm(ch0, ch1) {
+      if (adActive) return;   // 广告段丢弃：广告里的口播绝不能混进字幕（gap 由主循环记账）
       try {
         var n = ch0.length;
         if (n !== monoIn.length) monoIn = new Float32Array(n);
@@ -3914,7 +3991,8 @@
         if (now2 - lastUi > 500 && S.asr) {
           lastUi = now2;
           var ct = audio.currentTime || 0;
-          S.asr.progress = Math.max(0, Math.min(100, Math.round(ct / totalDur * 100)));
+          var span = elMode ? Math.max(1, totalDur - recStart) : totalDur;
+          S.asr.progress = Math.max(0, Math.min(100, Math.round((ct - recStart) / span * 100)));
           S.asr.playedSec = ct;
           render();
         }
@@ -3925,9 +4003,12 @@
     var tapReady = false, tapNode = null;
     if (ctx.audioWorklet && typeof AudioWorkletNode === 'function') {
       try {
-        var wUrl = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
-        try { await ctx.audioWorklet.addModule(wUrl); }
-        finally { try { URL.revokeObjectURL(wUrl); } catch (eU) {} }
+        if (!recRef.workletReady) {
+          var wUrl = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
+          try { await ctx.audioWorklet.addModule(wUrl); }
+          finally { try { URL.revokeObjectURL(wUrl); } catch (eU) {} }
+          recRef.workletReady = true;   // 同一张音频图上 addModule 一次就够，第二次转写不再重复装
+        }
         tapNode = new AudioWorkletNode(ctx, 'bsr-tap');
         tapNode.port.onmessage = function (ev) { feedPcm(ev.data, null); };
         srcNode.connect(tapNode);
@@ -4014,7 +4095,7 @@
     try {
       await audio.play();
     } catch (e) {
-      if (asrStop(S, myGen)) { stopRecorder(); return []; }
+      if (asrStop(S, myGen)) { stopRecorder(elMode, restoreFn); return []; }
       if (!/NotAllowed|play\(\)|autoplay/i.test(String(e && e.message || e))) throw e;
       S.asr.unlock = true; S.asr.phase = '🔇 浏览器拦截自动播放，请点击「解锁播放并继续」'; render();
       await new Promise(function (res) {
@@ -4023,7 +4104,7 @@
           if (asrStop(S, myGen)) { clearInterval(iv); if (recRef.unlockResolve === res) recRef.unlockResolve = null; res(); }
         }, 200);
       });
-      if (asrStop(S, myGen)) { stopRecorder(); return []; }
+      if (asrStop(S, myGen)) { stopRecorder(elMode, restoreFn); return []; }
     }
 
     // v8.2.0：播放全程静音（增益 0），只让播放位置往前推进，扬声器不出声
@@ -4049,6 +4130,16 @@
         if (naturalEnd) { clearInterval(iv); res(); return; }
         var t = audio.currentTime;
         if (audio.ended || t >= totalDur - 0.1) { playedToEnd = true; naturalEnd = true; clearInterval(iv); res(); return; }
+        // 元素模式（YouTube）专属：盯广告 + 钉倍速。
+        // 广告期间 .ad-showing 挂在页面上，这期间的 PCM 全部丢弃、时长记进 gap；
+        // 广告结束/清晰度切换时播放器可能偷偷把倍速改回去，每 250ms 校一次。
+        if (elMode) {
+          var adNow = false;
+          try { adNow = !!(document.querySelector('.ad-showing')); } catch (eA) {}
+          if (adNow && adMark < 0) { adMark = t; adActive = true; }
+          else if (!adNow && adMark >= 0) { adGap += Math.max(0, t - adMark); adMark = -1; adActive = false; }
+          if (audio.playbackRate !== RATE) { try { audio.playbackRate = RATE; } catch (eR2) {} }
+        }
         // v8.2.0 防「误判收工」：旧版只认「播放位置 5 秒不动」就判定放完了，
         // 3 小时长音频一次缓冲抖动就被提前截断（这是 3H 只转出开头一截的主因之一）。
         // 新版看两层：位置在动，或缓冲末尾还在往前长 / 还没缓冲够，都算「在推进」；
@@ -4080,12 +4171,18 @@
       segsAll.incomplete = true;
       log('录制提前收尾：已转 ' + Math.round(cursorOrig) + 's / 共 ' + Math.round(totalDur) + 's，标记为不完整');
     }
-    if (naturalEnd && playedToEnd && segsAll.length && cursorOrig > totalDur * 0.5 && Math.abs(totalDur / cursorOrig - 1) > 0.05) {
+    // 元素模式不许做这个对账：它从「用户正在看的位置」开始录，cursorOrig 只覆盖尾部内容，
+    // 拿 totalDur / cursorOrig 缩放会把时间轴整体拉长（真机实测：213s 视频从 t≈13s 录，被放大 6.5%）。
+    // 对账只对「从 0 录到尾」的 blob 模式成立。
+    if (!elMode && naturalEnd && playedToEnd && segsAll.length && cursorOrig > totalDur * 0.5 && Math.abs(totalDur / cursorOrig - 1) > 0.05) {
       var scale = totalDur / cursorOrig;
       log('录制时间轴对账修正 ×' + scale.toFixed(3));
       segsAll.forEach(function (s) { s.from = Math.min(totalDur, s.from * scale); s.to = Math.min(totalDur, s.to * scale); });
     }
-    stopRecorder();
+    // 元素模式：把用户播放器还回去（位置/倍速/播放态），并解除静音——
+    // 音频图不能关（元素只能接管一次），只能把增益渐变回 1 让它继续出声。
+    if (elMode && adMark >= 0) { adGap += Math.max(0, (audio.currentTime || 0) - adMark); adMark = -1; }
+    stopRecorder(elMode, restoreFn);
     return segsAll;
   }
 
@@ -5690,10 +5787,12 @@
     if (VS.err) st.textContent = '⚠️ ' + VS.err;
     else if (VS.loading && VS.asr) st.textContent = '⏳ ' + VS.asr.phase + (VS.asr.total ? '（' + VS.asr.done + '/' + VS.asr.total + '）' : '');
     else if (VS.loading) st.textContent = '正在拉取字幕...';
-    // 分站点说人话：YouTube 的 getAudio 恒为 null（音频是带签名的分片流），
-    // 根本走不了 AI 转写。以前不分站点一律喊「点下方 AI 转写」，点了必然失败。
-    else if (VS.noSub) st.textContent = (VS.adapter && VS.adapter.id === 'youtube')
-      ? 'ℹ️ 该 YouTube 视频没有字幕轨道。YouTube 音频是带签名的分片流，本脚本取不到音频、无法 AI 转写——请换用带字幕（含官方自动字幕）的视频'
+    // 分站点说人话：YouTube 的音频流带签名取不下来（v9.25 起改借页面播放器录制），
+    // 无字幕时给的说法要跟行为一致：可以转写，但方式是「静音快进播放一遍」。
+    // 注意 body 有结果时不再说「无字幕」——v9.25 起 YouTube 能出转写结果，
+    // 老的分支顺序会让成功的稿子顶着一行「无字幕」提示（真机实测踩到）。
+    else if (VS.noSub && !VS.body) st.textContent = (VS.adapter && VS.adapter.id === 'youtube')
+      ? 'ℹ️ 该 YouTube 视频没有字幕轨道。点下方「AI 转写」将静音倍速播放一遍视频来听写（期间别操作播放器）'
       : 'ℹ️ 本视频无字幕，点击下方「AI 转写」可语音生成字幕';
     else if (VS.body) {
       var warn = VS.body.incomplete ? ' ⚠️ 字幕可能不完整'

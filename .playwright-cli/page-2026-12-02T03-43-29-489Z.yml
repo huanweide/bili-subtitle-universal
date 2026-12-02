@@ -1,0 +1,567 @@
+- generic [ref=f16e2]:
+  - banner [ref=f16e4]:
+    - generic [ref=f16e6]:
+      - generic [ref=f16e7]:
+        - button "导视" [ref=f16e9] [cursor=pointer]
+        - link "YouTube 首页" [ref=f16e14] [cursor=pointer]:
+          - /url: /
+        - button "跳过导航" [ref=f16e23] [cursor=pointer]
+      - generic [ref=f16e27]:
+        - search [ref=f16e28]:
+          - generic [ref=f16e30]:
+            - combobox "搜索" [ref=f16e33]
+            - button "Search" [ref=f16e34] [cursor=pointer]
+        - generic [ref=f16e39]:
+          - button "通过语音搜索内容" [ref=f16e41] [cursor=pointer]
+          - tooltip "tooltip"
+      - generic [ref=f16e46]:
+        - button "设置" [ref=f16e51] [cursor=pointer]
+        - link "登录" [ref=f16e55] [cursor=pointer]:
+          - /url: https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Dzh-CN%26next%3Dhttps%253A%252F%252Fwww.youtube.com%252Fwatch%253Fv%253DkJQP7kiw5Fk&hl=zh-CN&ec=65620
+  - main [ref=f16e60]:
+    - generic [ref=f16e61]:
+      - generic [ref=f16e63]:
+        - dialog "请登录，以便我们确认你不是聊天机器人" [active] [ref=f16e67]:
+          - generic [ref=f16e70]:
+            - generic [ref=f16e71]: 请登录，以便我们确认你不是聊天机器人
+            - generic [ref=f16e72]: 这有助于保护我们的社区
+            - generic [ref=f16e73]:
+              - link "登录" [ref=f16e75] [cursor=pointer]:
+                - /url: https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Dzh-CN%26next%3D%252Fwatch%253Fv%253DkJQP7kiw5Fk&hl=zh-CN
+              - link "了解详情" [ref=f16e80] [cursor=pointer]:
+                - /url: https://support.google.com/youtube/answer/3037019#zippy=%2Ccheck-that-youre-signed-into-youtube
+        - generic [ref=f16e85]:
+          - generic [ref=f16e87]:
+            - heading "Luis Fonsi - Despacito ft. Daddy Yankee" [level=1] [ref=f16e90]
+            - generic [ref=f16e91]:
+              - generic [ref=f16e92]:
+                - generic [ref=f16e93]:
+                  - link [ref=f16e94] [cursor=pointer]:
+                    - /url: /@LuisFonsiVEVO
+                    - img "Luis Fonsi" [ref=f16e96]
+                  - generic [ref=f16e97]:
+                    - generic [ref=f16e98]:
+                      - generic "Luis Fonsi" [ref=f16e101]:
+                        - link "Luis Fonsi" [ref=f16e102] [cursor=pointer]:
+                          - /url: /channel/UCxoq-PAQeAdk_zyg8YS0JqA
+                      - img "音乐人官方频道" [ref=f16e107]
+                    - generic "3260万位订阅者" [ref=f16e109]
+                - button "订阅“Luis Fonsi”。" [ref=f16e115] [cursor=pointer]:
+                  - generic: 订阅
+              - generic [ref=f16e122]:
+                - generic [ref=f16e123]:
+                  - generic [ref=f16e127]:
+                    - button "与另外 56,858,095 人一起顶此视频" [ref=f16e131] [cursor=pointer]:
+                      - generic: 5685万
+                    - button "不喜欢此视频" [ref=f16e138] [cursor=pointer]
+                  - button "分享" [ref=f16e144] [cursor=pointer]
+                - button "保存到播放列表" [ref=f16e151] [cursor=pointer]
+                - button "其他操作" [ref=f16e156] [cursor=pointer]
+            - generic [ref=f16e162] [cursor=pointer]:
+              - generic [ref=f16e163]:
+                - generic [ref=f16e164]:
+                  - generic "91亿次观看" [ref=f16e165]:
+                    - generic [ref=f16e167]:
+                      - generic [ref=f16e168]:
+                        - generic [ref=f16e170]: "1"
+                        - generic [ref=f16e171]: "2"
+                        - generic [ref=f16e172]: "3"
+                        - generic [ref=f16e173]: "4"
+                        - generic [ref=f16e174]: "5"
+                        - generic [ref=f16e175]: "6"
+                        - generic [ref=f16e176]: "7"
+                        - generic [ref=f16e177]: "8"
+                        - generic [ref=f16e178]: "9"
+                        - generic [ref=f16e179]: "0"
+                        - generic [ref=f16e180]: "1"
+                        - generic [ref=f16e181]: "2"
+                        - generic [ref=f16e182]: "3"
+                        - generic [ref=f16e183]: "4"
+                        - generic [ref=f16e184]: "5"
+                        - generic [ref=f16e185]: "6"
+                        - generic [ref=f16e186]: "7"
+                        - generic [ref=f16e187]: "8"
+                        - generic [ref=f16e188]: "9"
+                        - generic [ref=f16e189]: "0"
+                        - generic [ref=f16e190]: "1"
+                        - generic [ref=f16e191]: "2"
+                        - generic [ref=f16e192]: "3"
+                        - generic [ref=f16e193]: "4"
+                        - generic [ref=f16e194]: "5"
+                        - generic [ref=f16e195]: "6"
+                        - generic [ref=f16e196]: "7"
+                        - generic [ref=f16e197]: "8"
+                        - generic [ref=f16e198]: "9"
+                      - generic [ref=f16e200]:
+                        - generic [ref=f16e202]: "1"
+                        - generic [ref=f16e203]: "2"
+                        - generic [ref=f16e204]: "3"
+                        - generic [ref=f16e205]: "4"
+                        - generic [ref=f16e206]: "5"
+                        - generic [ref=f16e207]: "6"
+                        - generic [ref=f16e208]: "7"
+                        - generic [ref=f16e209]: "8"
+                        - generic [ref=f16e210]: "9"
+                        - generic [ref=f16e211]: "0"
+                        - generic [ref=f16e212]: "1"
+                        - generic [ref=f16e213]: "2"
+                        - generic [ref=f16e214]: "3"
+                        - generic [ref=f16e215]: "4"
+                        - generic [ref=f16e216]: "5"
+                        - generic [ref=f16e217]: "6"
+                        - generic [ref=f16e218]: "7"
+                        - generic [ref=f16e219]: "8"
+                        - generic [ref=f16e220]: "9"
+                        - generic [ref=f16e221]: "0"
+                        - generic [ref=f16e222]: "1"
+                        - generic [ref=f16e223]: "2"
+                        - generic [ref=f16e224]: "3"
+                        - generic [ref=f16e225]: "4"
+                        - generic [ref=f16e226]: "5"
+                        - generic [ref=f16e227]: "6"
+                        - generic [ref=f16e228]: "7"
+                        - generic [ref=f16e229]: "8"
+                        - generic [ref=f16e230]: "9"
+                      - generic [ref=f16e232]: 亿
+                    - generic [aria-hidden] [ref=f16e236]: 次观看
+                  - generic "9年前" [ref=f16e237]:
+                    - generic [ref=f16e240]:
+                      - generic [ref=f16e242]: "1"
+                      - generic [ref=f16e243]: "2"
+                      - generic [ref=f16e244]: "3"
+                      - generic [ref=f16e245]: "4"
+                      - generic [ref=f16e246]: "5"
+                      - generic [ref=f16e247]: "6"
+                      - generic [ref=f16e248]: "7"
+                      - generic [ref=f16e249]: "8"
+                      - generic [ref=f16e250]: "9"
+                      - generic [ref=f16e251]: "0"
+                      - generic [ref=f16e252]: "1"
+                      - generic [ref=f16e253]: "2"
+                      - generic [ref=f16e254]: "3"
+                      - generic [ref=f16e255]: "4"
+                      - generic [ref=f16e256]: "5"
+                      - generic [ref=f16e257]: "6"
+                      - generic [ref=f16e258]: "7"
+                      - generic [ref=f16e259]: "8"
+                      - generic [ref=f16e260]: "9"
+                      - generic [ref=f16e261]: "0"
+                      - generic [ref=f16e262]: "1"
+                      - generic [ref=f16e263]: "2"
+                      - generic [ref=f16e264]: "3"
+                      - generic [ref=f16e265]: "4"
+                      - generic [ref=f16e266]: "5"
+                      - generic [ref=f16e267]: "6"
+                      - generic [ref=f16e268]: "7"
+                      - generic [ref=f16e269]: "8"
+                      - generic [ref=f16e270]: "9"
+                    - generic [aria-hidden] [ref=f16e272]: 年前
+                  - generic [ref=f16e273]:
+                    - link "#Despacito" [ref=f16e274]:
+                      - /url: /hashtag/despacito
+                    - link "#LuisFonsi" [ref=f16e275]:
+                      - /url: /hashtag/luisfonsi
+                    - link "#Calypso" [ref=f16e276]:
+                      - /url: /hashtag/calypso
+                - tooltip "tooltip"
+              - generic [ref=f16e277]:
+                - generic [ref=f16e278]:
+                  - generic [ref=f16e281]:
+                    - text: "“Despacito” disponible ya en todas las plataformas digitales:"
+                    - link "https://UMLE.lnk.to/DOoUzFp" [ref=f16e283]:
+                      - /url: https://www.youtube.com/redirect?event=video_description&redir_token=QUlxb01IWnV0alphRHVJeGNTVDZuR2o3Z3NWRHxBQnJ0NjluQ3NVVjNfUFcyTEhHcGlKT0VhekJXQVpGVExnRnZJNU1Qb3IyMEVYMWtlRmQ1bS0wME1SX1lIUjFWcC1KZHdUUWxZOHdXU3liQTQ0MFRkeHVvVXQza3Z3WUFMVzdS&q=https%3A%2F%2FUMLE.lnk.to%2FDOoUzFp&v=kJQP7kiw5Fk
+                    - text: "“Imposible” disponible ya en todas las plataformas digitales:"
+                    - link "https://UMLE.lnk.to/IMPOSIBLEFp" [ref=f16e285]:
+                      - /url: https://www.youtube.com/redirect?event=video_description&redir_token=QUlxb01IYUZIM3NHRWIzU0M1dDhKRHZZOU5KTXxBQnJ0NjlsbktFRmJtVlU2Mzlta19hQjh3NDUxTHBHckdUeUZUZWRvdXVZUllZZVhKaXVrRl9MUHptUFp0UzRZd3RMSHRUdy1vNHBOa1UtdUwxMTZEOWtNalB3emtxZjRCbVA0&q=https%3A%2F%2FUMLE.lnk.to%2FIMPOSIBLEFp&v=kJQP7kiw5Fk
+                    - text: "“Calypso” disponible ya en todas las plataformas digitales:"
+                    - link "https://UMLE.lnk.to/CLYPSFp" [ref=f16e287]:
+                      - /url: https://www.youtube.com/redirect?event=video_description&redir_token=QUlxb01IWnFpdU5URUdkOUJpMFdfNDlSSV96OHxBQnJ0NjluQy1DVHlobHk3LXFPNGdpc1RUdll6WDVWeENKc2NIOE5IZ2hsQjF0c3Y1QzBnYUFhenFKcWtyUWd5dGNDUFdLZEVnTE4td2tfY2xSbW93Q0lCNWVvX3ZxTUZUTGNo&q=https%3A%2F%2FUMLE.lnk.to%2FCLYPSFp&v=kJQP7kiw5Fk
+                  - generic: …
+                - button "更多" [ref=f16e288]
+          - text: •
+      - generic [ref=f16e295]:
+        - generic [ref=f16e297] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e298]:
+            - /url: /watch?v=N_1yY_EwMyE&list=RDN_1yY_EwMyE&start_radio=1&pp=oAcB
+            - generic [ref=f16e299]:
+              - img [ref=f16e304]:
+                - generic [aria-hidden] [ref=f16e306]: 1:16:23
+              - img [ref=f16e309]:
+                - generic [aria-hidden] [ref=f16e310]: 新
+          - generic [ref=f16e312]:
+            - generic [ref=f16e313]:
+              - heading [level=3] [ref=f16e314]:
+                - link "Top Songs 2027 🎙🔥Charlie Puth, Bruno Mars, The Weeknd, Wiz Khalifa 🎧 Ultimate Greatest Hits Playlist 1小时16分钟" [ref=f16e315]:
+                  - /url: /watch?v=N_1yY_EwMyE&list=RDN_1yY_EwMyE&start_radio=1&pp=oAcB
+                  - text: Top Songs 2027 🎙🔥Charlie Puth, Bruno Mars, The Weeknd, Wiz Khalifa 🎧 Ultimate Greatest Hits Playlist
+              - generic [ref=f16e317]:
+                - group [ref=f16e318]:
+                  - generic [ref=f16e319]: TopMelody Hub
+                - group [ref=f16e320]:
+                  - generic "8.6万次观看" [ref=f16e322]: 8.6万
+                  - generic "4天前" [ref=f16e323]
+            - button "其他操作" [ref=f16e326]
+        - generic [ref=f16e331] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e332]:
+            - /url: /watch?v=dSumoJlI1bc&list=RDdSumoJlI1bc&start_radio=1&pp=oAcB
+            - img [ref=f16e338]:
+              - generic [aria-hidden] [ref=f16e340]: 46:18
+          - generic [ref=f16e342]:
+            - generic [ref=f16e343]:
+              - heading [level=3] [ref=f16e344]:
+                - link "Top Hits 2026 🌍 Justin Bieber, Taylor Swift, Billie Eilish, Maroon 5 ♫ Best Pop Songs Playlist 46分钟" [ref=f16e345]:
+                  - /url: /watch?v=dSumoJlI1bc&list=RDdSumoJlI1bc&start_radio=1&pp=oAcB
+                  - text: Top Hits 2026 🌍 Justin Bieber, Taylor Swift, Billie Eilish, Maroon 5 ♫ Best Pop Songs Playlist
+              - generic [ref=f16e347]:
+                - group [ref=f16e348]:
+                  - generic [ref=f16e349]: SolaraSounds
+                - group [ref=f16e350]:
+                  - generic "336万次观看" [ref=f16e352]: 336万
+                  - generic "4个月前" [ref=f16e353]
+            - button "其他操作" [ref=f16e356]
+        - generic [ref=f16e361] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e362]:
+            - /url: /watch?v=perwsVozBt8&list=RDperwsVozBt8&start_radio=1&pp=oAcB
+            - generic [ref=f16e363]:
+              - img [ref=f16e368]:
+                - generic [aria-hidden] [ref=f16e370]: 1:25:53
+              - img [ref=f16e373]:
+                - generic [aria-hidden] [ref=f16e374]: 新
+          - generic [ref=f16e376]:
+            - generic [ref=f16e377]:
+              - heading [level=3] [ref=f16e378]:
+                - link "2026年11月必聽新歌 🎧 KKBOX華語單曲排行週榜｜總會有人、我會等、斷送青春愛錯人、跳楼机、會呼吸的痛｜周杰倫、王嘉尔、周興哲、林俊傑、G E M 鄧紫棋｜202611月新歌 1小时25分钟" [ref=f16e379]:
+                  - /url: /watch?v=perwsVozBt8&list=RDperwsVozBt8&start_radio=1&pp=oAcB
+                  - text: 2026年11月必聽新歌 🎧 KKBOX華語單曲排行週榜｜總會有人、我會等、斷送青春愛錯人、跳楼机、會呼吸的痛｜周杰倫、王嘉尔、周興哲、林俊傑、G E M 鄧紫棋｜202611月新歌
+              - generic [ref=f16e381]:
+                - group [ref=f16e382]:
+                  - generic [ref=f16e383]: 音浪星球
+                - group [ref=f16e384]:
+                  - generic "1.4万次观看" [ref=f16e386]: 1.4万
+                  - generic "1天前" [ref=f16e387]
+            - button "其他操作" [ref=f16e390]
+        - generic [ref=f16e395] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e396]:
+            - /url: /watch?v=JGwWNGJdvx8&list=RDJGwWNGJdvx8&start_radio=1&pp=oAcB
+            - img [ref=f16e402]:
+              - generic [aria-hidden] [ref=f16e404]: 4:24
+          - generic [ref=f16e406]:
+            - generic [ref=f16e407]:
+              - heading [level=3] [ref=f16e408]:
+                - link "Ed Sheeran - Shape of You (Official Music Video) 4分钟24秒钟" [ref=f16e409]:
+                  - /url: /watch?v=JGwWNGJdvx8&list=RDJGwWNGJdvx8&start_radio=1&pp=oAcB
+                  - text: Ed Sheeran - Shape of You (Official Music Video)
+              - generic [ref=f16e411]:
+                - group [ref=f16e412]:
+                  - generic [ref=f16e413]: Ed Sheeran
+                  - generic "音乐人官方频道" [ref=f16e414]
+                - group [ref=f16e415]:
+                  - generic "68亿次观看" [ref=f16e417]: 68亿
+                  - generic "9年前" [ref=f16e418]
+            - button "其他操作" [ref=f16e421]
+        - generic [ref=f16e426] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e427]:
+            - /url: /watch?v=VR4wsVXLYSk
+            - generic [ref=f16e428]:
+              - img [ref=f16e433]:
+                - generic [aria-hidden] [ref=f16e434]: 1:01:36
+              - img [ref=f16e437]:
+                - generic [aria-hidden] [ref=f16e438]: 新
+          - generic [ref=f16e440]:
+            - generic [ref=f16e441]:
+              - heading [level=3] [ref=f16e442]:
+                - link "Best of 80s Music Legends - Cyndi Lauper, Tears For Fears, Madonna, Modern Talking, Michael Jackson 1小时1分钟" [ref=f16e443]:
+                  - /url: /watch?v=VR4wsVXLYSk
+                  - text: Best of 80s Music Legends - Cyndi Lauper, Tears For Fears, Madonna, Modern Talking, Michael Jackson
+              - generic [ref=f16e445]:
+                - group [ref=f16e446]:
+                  - generic [ref=f16e447]: Pure 80s Retro
+                - group [ref=f16e448]:
+                  - generic "2.6万次观看" [ref=f16e450]: 2.6万
+                  - generic "直播时间：9小时前" [ref=f16e451]
+            - button "其他操作" [ref=f16e454]
+        - generic [ref=f16e459] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e460]:
+            - /url: /watch?v=WPjugY1cswM&list=RDWPjugY1cswM&start_radio=1&pp=oAcB
+            - img [ref=f16e466]:
+              - generic [aria-hidden] [ref=f16e468]: 35:28
+          - generic [ref=f16e470]:
+            - generic [ref=f16e471]:
+              - heading [level=3] [ref=f16e472]:
+                - link "Latin Dance Rush 2026 🔥 Reggaeton, Spanish Pop & Urban Party Mix 35分钟" [ref=f16e473]:
+                  - /url: /watch?v=WPjugY1cswM&list=RDWPjugY1cswM&start_radio=1&pp=oAcB
+                  - text: Latin Dance Rush 2026 🔥 Reggaeton, Spanish Pop & Urban Party Mix
+              - generic [ref=f16e475]:
+                - group [ref=f16e476]:
+                  - generic [ref=f16e477]: LATINOVA
+                  - generic [ref=f16e478]: 和Urban Latino
+                - group [ref=f16e479]:
+                  - generic "190万次观看" [ref=f16e481]: 190万
+                  - generic "3个月前" [ref=f16e482]
+            - button "其他操作" [ref=f16e485]
+        - generic [ref=f16e490] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e491]:
+            - /url: /watch?v=9bZkp7q19f0&list=RD9bZkp7q19f0&start_radio=1&pp=oAcB
+            - img [ref=f16e497]:
+              - generic [aria-hidden] [ref=f16e499]: 4:13
+          - generic [ref=f16e501]:
+            - generic [ref=f16e502]:
+              - heading [level=3] [ref=f16e503]:
+                - link "PSY - GANGNAM STYLE(강남스타일) M/V 4分钟13秒钟" [ref=f16e504]:
+                  - /url: /watch?v=9bZkp7q19f0&list=RD9bZkp7q19f0&start_radio=1&pp=oAcB
+                  - text: PSY - GANGNAM STYLE(강남스타일) M/V
+              - generic [ref=f16e506]:
+                - group [ref=f16e507]:
+                  - generic [ref=f16e508]: officialpsy
+                  - generic "音乐人官方频道" [ref=f16e509]
+                - group [ref=f16e510]:
+                  - generic "61亿次观看" [ref=f16e512]: 61亿
+                  - generic "14年前" [ref=f16e513]
+            - button "其他操作" [ref=f16e516]
+        - generic [ref=f16e521] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e522]:
+            - /url: /watch?v=4JQE1PZveuc&list=RD4JQE1PZveuc&start_radio=1&pp=oAcB
+            - generic [ref=f16e523]:
+              - img [ref=f16e528]:
+                - generic [aria-hidden] [ref=f16e530]: 1:36:10
+              - img [ref=f16e533]:
+                - generic [aria-hidden] [ref=f16e534]: 新
+          - generic [ref=f16e536]:
+            - generic [ref=f16e537]:
+              - heading [level=3] [ref=f16e538]:
+                - link "Westlife Greatest Hits Full Album ❤️ Best Songs Of Westlife - Timeless Love Songs 1小时36分钟" [ref=f16e539]:
+                  - /url: /watch?v=4JQE1PZveuc&list=RD4JQE1PZveuc&start_radio=1&pp=oAcB
+                  - text: Westlife Greatest Hits Full Album ❤️ Best Songs Of Westlife - Timeless Love Songs
+              - generic [ref=f16e541]:
+                - group [ref=f16e542]:
+                  - generic [ref=f16e543]: Golden Heart Melodies Fi
+                - group [ref=f16e544]:
+                  - generic "4.9万次观看" [ref=f16e546]: 4.9万
+                  - generic "5天前" [ref=f16e547]
+            - button "其他操作" [ref=f16e550]
+        - generic [ref=f16e555] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e556]:
+            - /url: /watch?v=3E9NNRo1op8&list=RD3E9NNRo1op8&start_radio=1&pp=oAcB
+            - img [ref=f16e562]:
+              - generic [aria-hidden] [ref=f16e564]: 2:02:02
+          - generic [ref=f16e566]:
+            - generic [ref=f16e567]:
+              - heading [level=3] [ref=f16e568]:
+                - link "CITY POP 1984 – Tokyo Midnight Drive | 懐かしい日本シティポップ【Playlist 1】 2小时2分钟" [ref=f16e569]:
+                  - /url: /watch?v=3E9NNRo1op8&list=RD3E9NNRo1op8&start_radio=1&pp=oAcB
+                  - text: CITY POP 1984 – Tokyo Midnight Drive | 懐かしい日本シティポップ【Playlist 1】
+              - generic [ref=f16e571]:
+                - group [ref=f16e572]:
+                  - generic [ref=f16e573]: Tokyo no Yoru (東京の夜)
+                - group [ref=f16e574]:
+                  - generic "382万次观看" [ref=f16e576]: 382万
+                  - generic "11个月前" [ref=f16e577]
+            - button "其他操作" [ref=f16e580]
+        - generic [ref=f16e585] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e586]:
+            - /url: /watch?v=0QVOc1aagSE&list=RD0QVOc1aagSE&start_radio=1&pp=oAcB0gcJCXIIAYcqIYzv
+            - img [ref=f16e592]:
+              - generic [aria-hidden] [ref=f16e594]: 18:08
+          - generic [ref=f16e596]:
+            - generic [ref=f16e597]:
+              - heading [level=3] [ref=f16e598]:
+                - link "Daft Punk ft. Pharell Williams Get lucky Extended Version Original Video Full HD 18分钟" [ref=f16e599]:
+                  - /url: /watch?v=0QVOc1aagSE&list=RD0QVOc1aagSE&start_radio=1&pp=oAcB0gcJCXIIAYcqIYzv
+                  - text: Daft Punk ft. Pharell Williams Get lucky Extended Version Original Video Full HD
+              - generic [ref=f16e601]:
+                - group [ref=f16e602]:
+                  - generic [ref=f16e603]: pfigueroah
+                - group [ref=f16e604]:
+                  - generic "3140万次观看" [ref=f16e606]: 3140万
+                  - generic "13年前" [ref=f16e607]
+            - button "其他操作" [ref=f16e610]
+        - generic [ref=f16e615] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e616]:
+            - /url: /watch?v=TyhIVDh-dVo&list=RDTyhIVDh-dVo&start_radio=1&pp=oAcB
+            - img [ref=f16e622]:
+              - generic [aria-hidden] [ref=f16e624]: 3:29:19
+          - generic [ref=f16e626]:
+            - generic [ref=f16e627]:
+              - heading [level=3] [ref=f16e628]:
+                - link "Best Latin Music 2026 Playlist Billboard de musica Latina –Shakira, J Balvin, Luis Fonsi music Style 3小时29分钟" [ref=f16e629]:
+                  - /url: /watch?v=TyhIVDh-dVo&list=RDTyhIVDh-dVo&start_radio=1&pp=oAcB
+                  - text: Best Latin Music 2026 Playlist Billboard de musica Latina –Shakira, J Balvin, Luis Fonsi music Style
+              - generic [ref=f16e631]:
+                - group [ref=f16e632]:
+                  - generic [ref=f16e633]: Latino Mix
+                  - generic "音乐人官方频道" [ref=f16e634]
+                - group [ref=f16e635]:
+                  - generic "134万次观看" [ref=f16e637]: 134万
+                  - generic "直播时间：11个月前" [ref=f16e638]
+            - button "其他操作" [ref=f16e641]
+        - generic [ref=f16e646] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e647]:
+            - /url: /watch?v=hF8b9PBC4D4&list=RDhF8b9PBC4D4&start_radio=1&pp=oAcB
+            - img [ref=f16e653]:
+              - generic [aria-hidden] [ref=f16e655]: 1:35:46
+          - generic [ref=f16e657]:
+            - generic [ref=f16e658]:
+              - heading [level=3] [ref=f16e659]:
+                - link "Alan Walker 2026 🔥 Iconic Hits & New Songs | Best Of Alan Walker Full Album 1小时35分钟" [ref=f16e660]:
+                  - /url: /watch?v=hF8b9PBC4D4&list=RDhF8b9PBC4D4&start_radio=1&pp=oAcB
+                  - text: Alan Walker 2026 🔥 Iconic Hits & New Songs | Best Of Alan Walker Full Album
+              - generic [ref=f16e662]:
+                - group [ref=f16e663]:
+                  - generic [ref=f16e664]: Legendary Music Hits
+                  - generic: 和Timeless Love Melodies TV
+                - group [ref=f16e665]:
+                  - generic "155万次观看" [ref=f16e667]: 155万
+                  - generic "1个月前" [ref=f16e668]
+            - button "其他操作" [ref=f16e671]
+        - generic [ref=f16e676] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e677]:
+            - /url: /watch?v=iPAw5GhZplc&list=RDiPAw5GhZplc&start_radio=1&pp=oAcB
+            - img [ref=f16e683]:
+              - generic [aria-hidden] [ref=f16e685]: 52:09
+          - generic [ref=f16e687]:
+            - generic [ref=f16e688]:
+              - heading [level=3] [ref=f16e689]:
+                - link "Top Hits 2026 🔥 Justin Bieber, Ed Sheeran, Billie Eilish, Taylor Swift ♫ Best Pop Songs Playlist 52分钟" [ref=f16e690]:
+                  - /url: /watch?v=iPAw5GhZplc&list=RDiPAw5GhZplc&start_radio=1&pp=oAcB
+                  - text: Top Hits 2026 🔥 Justin Bieber, Ed Sheeran, Billie Eilish, Taylor Swift ♫ Best Pop Songs Playlist
+              - generic [ref=f16e692]:
+                - group [ref=f16e693]:
+                  - generic [ref=f16e694]: SolaraSounds
+                - group [ref=f16e695]:
+                  - generic "435万次观看" [ref=f16e697]: 435万
+                  - generic "4个月前" [ref=f16e698]
+            - button "其他操作" [ref=f16e701]
+        - generic [ref=f16e706] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e707]:
+            - /url: /watch?v=09R8_2nJtjg&list=RD09R8_2nJtjg&start_radio=1&pp=oAcB0gcJCXIIAYcqIYzv
+            - img [ref=f16e713]:
+              - generic [aria-hidden] [ref=f16e715]: 5:02
+          - generic [ref=f16e717]:
+            - generic [ref=f16e718]:
+              - heading [level=3] [ref=f16e719]:
+                - link "Maroon 5 - Sugar (Official Music Video) 5分钟2秒钟" [ref=f16e720]:
+                  - /url: /watch?v=09R8_2nJtjg&list=RD09R8_2nJtjg&start_radio=1&pp=oAcB0gcJCXIIAYcqIYzv
+                  - text: Maroon 5 - Sugar (Official Music Video)
+              - generic [ref=f16e722]:
+                - group [ref=f16e723]:
+                  - generic [ref=f16e724]: Maroon 5
+                  - generic "音乐人官方频道" [ref=f16e725]
+                - group [ref=f16e726]:
+                  - generic "44亿次观看" [ref=f16e728]: 44亿
+                  - generic "11年前" [ref=f16e729]
+            - button "其他操作" [ref=f16e732]
+        - generic [ref=f16e737] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e738]:
+            - /url: /watch?v=n5lX4o1_9a8&list=RDn5lX4o1_9a8&start_radio=1&pp=oAcB
+            - generic [ref=f16e739]:
+              - img [ref=f16e744]:
+                - generic [aria-hidden] [ref=f16e746]: 1:21:16
+              - img [ref=f16e749]:
+                - generic [aria-hidden] [ref=f16e750]: 新
+          - generic [ref=f16e752]:
+            - generic [ref=f16e753]:
+              - heading [level=3] [ref=f16e754]:
+                - link "Billboard Top 30 This Week 🎧 Rihanna, Sia, Ava Max, Taylor Swift & Ed Sheeran💫 Pop Music 2027 1小时21分钟" [ref=f16e755]:
+                  - /url: /watch?v=n5lX4o1_9a8&list=RDn5lX4o1_9a8&start_radio=1&pp=oAcB
+                  - text: Billboard Top 30 This Week 🎧 Rihanna, Sia, Ava Max, Taylor Swift & Ed Sheeran💫 Pop Music 2027
+              - generic [ref=f16e757]:
+                - group [ref=f16e758]:
+                  - generic [ref=f16e759]: Trending Hits
+                  - generic [ref=f16e760]: 以及另外 3 位联合创作者
+                - group [ref=f16e761]:
+                  - generic "2.3万次观看" [ref=f16e763]: 2.3万
+                  - generic "3天前" [ref=f16e764]
+            - button "其他操作" [ref=f16e767]
+        - generic [ref=f16e772] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e773]:
+            - /url: /watch?v=9HSLAFFTvGc&list=RD9HSLAFFTvGc&start_radio=1&pp=oAcB
+            - img [ref=f16e779]:
+              - generic [aria-hidden] [ref=f16e781]: 1:14:43
+          - generic [ref=f16e783]:
+            - generic [ref=f16e784]:
+              - heading [level=3] [ref=f16e785]:
+                - link "Modern Talking Greatest Hits Full Album - Modern Talking Best Songs Of All Time - Top 20 Songs Disco 1小时14分钟" [ref=f16e786]:
+                  - /url: /watch?v=9HSLAFFTvGc&list=RD9HSLAFFTvGc&start_radio=1&pp=oAcB
+                  - text: Modern Talking Greatest Hits Full Album - Modern Talking Best Songs Of All Time - Top 20 Songs Disco
+              - generic [ref=f16e788]:
+                - group [ref=f16e789]:
+                  - generic [ref=f16e790]: Timeless Soul
+                - group [ref=f16e791]:
+                  - generic "91万次观看" [ref=f16e793]: 91万
+                  - generic "6个月前" [ref=f16e794]
+            - button "其他操作" [ref=f16e797]
+        - generic [ref=f16e802] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e803]:
+            - /url: /watch?v=1JvP6m5lkYk&list=RD1JvP6m5lkYk&start_radio=1&pp=oAcB
+            - img [ref=f16e809]:
+              - generic [aria-hidden] [ref=f16e811]: 1:00:47
+          - generic [ref=f16e813]:
+            - generic [ref=f16e814]:
+              - heading [level=3] [ref=f16e815]:
+                - link "Ariana Grande, Tyga - Party (ft. Doja Cat, Jennie) | (Official Lyrics Video) 2026 1小时" [ref=f16e816]:
+                  - /url: /watch?v=1JvP6m5lkYk&list=RD1JvP6m5lkYk&start_radio=1&pp=oAcB
+                  - text: Ariana Grande, Tyga - Party (ft. Doja Cat, Jennie) | (Official Lyrics Video) 2026
+              - generic [ref=f16e818]:
+                - group [ref=f16e819]:
+                  - generic [ref=f16e820]: Marsi TFM
+                - group [ref=f16e821]:
+                  - generic "27万次观看" [ref=f16e823]: 27万
+                  - generic "3周前" [ref=f16e824]
+            - button "其他操作" [ref=f16e827]
+        - generic [ref=f16e832] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e833]:
+            - /url: /watch?v=QfuP4C5lyjs&list=RDQfuP4C5lyjs&start_radio=1&pp=oAcB
+            - generic [ref=f16e834]:
+              - img [ref=f16e839]:
+                - generic [aria-hidden] [ref=f16e841]: 57:25
+              - img [ref=f16e844]:
+                - generic [aria-hidden] [ref=f16e845]: 新
+          - generic [ref=f16e847]:
+            - generic [ref=f16e848]:
+              - heading [level=3] [ref=f16e849]:
+                - 'link "The Best Of Westlife Westlife - Westlife Greatest Hits Playlist Full Album 2026 #westlife#song 57分钟" [ref=f16e850]':
+                  - /url: /watch?v=QfuP4C5lyjs&list=RDQfuP4C5lyjs&start_radio=1&pp=oAcB
+                  - text: "The Best Of Westlife Westlife - Westlife Greatest Hits Playlist Full Album 2026 #westlife#song"
+              - generic [ref=f16e852]:
+                - group [ref=f16e853]:
+                  - generic [ref=f16e854]: The 90s Melody
+                - group [ref=f16e855]:
+                  - generic "3万次观看" [ref=f16e857]: 3万
+                  - generic "4天前" [ref=f16e858]
+            - button "其他操作" [ref=f16e861]
+        - generic [ref=f16e866] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e867]:
+            - /url: /watch?v=LCQRMycqyv0&list=RDLCQRMycqyv0&start_radio=1&pp=oAcB
+            - img [ref=f16e873]:
+              - generic [aria-hidden] [ref=f16e875]: 1:39:32
+          - generic [ref=f16e877]:
+            - generic [ref=f16e878]:
+              - heading [level=3] [ref=f16e879]:
+                - 'link "Avicii, Dua Lipa, Coldplay, Martin Garrix & Kygo, The Chainsmokers Style - 4K UHD Tropical House #13 1小时39分钟" [ref=f16e880]':
+                  - /url: /watch?v=LCQRMycqyv0&list=RDLCQRMycqyv0&start_radio=1&pp=oAcB
+                  - text: "Avicii, Dua Lipa, Coldplay, Martin Garrix & Kygo, The Chainsmokers Style - 4K UHD Tropical House #13"
+              - generic [ref=f16e882]:
+                - group [ref=f16e883]:
+                  - generic [ref=f16e884]: Tropical Sounds Radio
+                - group [ref=f16e885]:
+                  - generic "65万次观看" [ref=f16e887]: 65万
+                  - generic "3周前" [ref=f16e888]
+            - button "其他操作" [ref=f16e891]
+        - generic [ref=f16e896] [cursor=pointer]:
+          - link [aria-hidden] [ref=f16e897]:
+            - /url: /watch?v=L7O3NrcEXpM&list=RDL7O3NrcEXpM&start_radio=1&pp=oAcB
+            - img [ref=f16e903]:
+              - generic [aria-hidden] [ref=f16e905]: 1:00:01
+          - generic [ref=f16e907]:
+            - generic [ref=f16e908]:
+              - heading [level=3] [ref=f16e909]:
+                - link "Modern Talking-Cheri cheri lady 1 HOUR WERSION 1小时" [ref=f16e910]:
+                  - /url: /watch?v=L7O3NrcEXpM&list=RDL7O3NrcEXpM&start_radio=1&pp=oAcB
+                  - text: Modern Talking-Cheri cheri lady 1 HOUR WERSION
+              - generic [ref=f16e912]:
+                - group [ref=f16e913]:
+                  - generic [ref=f16e914]: Mattkub
+                - group [ref=f16e915]:
+                  - generic "535万次观看" [ref=f16e917]: 535万
+                  - generic "9年前" [ref=f16e918]
+            - button "其他操作" [ref=f16e921]

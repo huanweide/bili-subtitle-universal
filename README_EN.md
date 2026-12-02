@@ -12,7 +12,7 @@
 </p>
 
 [![CI](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml/badge.svg)](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml)
-[![version](https://img.shields.io/badge/version-9.24.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
+[![version](https://img.shields.io/badge/version-9.25.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
 [![license](https://img.shields.io/badge/license-MIT-4ecca3)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-86%2F86-3a8ee6)](tests/run-tests.js)
 [![userscript](https://img.shields.io/badge/Tampermonkey-Edge%20%7C%20Chrome%20%7C%20Firefox-7C5CBF)](https://www.tampermonkey.net/)
@@ -156,6 +156,7 @@ User: open a page embedding player.bilibili.com/player.html
 - **Four-layer transcription fallback ladder** — segmented decode (preferred, no playback, constant memory) → whole-file upload (≤40MB) → decoded slice (16kHz) → silent-playback recording (last resort); if one path fails, it drops to the next, no single blockage kills it.
 - **Segment resume gate (SegResume)** — every ~2-minute batch of audio is written to disk as soon as transcribed; refresh / misclose / disconnect re-transcribes and skips what's done — **no paying twice**; resume keyed by "BV + P-number + audio URL", valid 24h.
 - **Concurrent pipeline (AsrPipeline)** — prepare (download + decode + WAV) and transcribe form two pools; 3 concurrent batches, committed in batch order. 429 halves the concurrency on the spot, network hiccups retry with exponential backoff, silent batches skip recognition. Batching is unchanged, so **the recognized content is byte-identical to the serial path** — you save waiting, not accuracy. See `modules/asr-pipeline.js`.
+- **YouTube player recording (ElementRecord)** — the audio stream is signed and can't be fetched, but the player is playing: borrow it — silent 16x speed playthrough, PCM capture, then restore position / rate / playing state exactly as they were. Ad segments are dropped and the timeline compensated; the audio graph is reused per element (each media element can be attached once — closing it would mute the video forever). Real-machine test: a 213s video transcribed in ≈13 seconds.
 - **Vendor-agnostic layer (AI_PROVIDERS)** — transcription and translation vendors are swappable (SiliconFlow / OpenAI / DeepSeek / OpenRouter / custom OpenAI-compatible endpoint); Key and model editable in settings; DeepSeek is explicitly marked as having no audio endpoint, avoiding a 404 when you click transcribe.
 - **Three-layer quality (TranscriptQuality)** — layer 1 hotword injection (words from the video's own title/description/tags, **free**, no auto-downgrade) → layer 2 LLM correction (off by default, billed per call, rejects the whole batch on any order/item change) → layer 3 punctuation restore + sentence merge + adjacent-duplicate dedup (on by default).
 - **Search-as-scope** — in-subtitle search with multi-word "AND" semantics; when N lines match, copy / TXT / SRT / VTT / AI text / anchored draft all output only the matched lines; when nothing matches it falls back to full text rather than handing you an empty file.

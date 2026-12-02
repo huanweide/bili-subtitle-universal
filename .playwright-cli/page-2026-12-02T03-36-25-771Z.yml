@@ -1,0 +1,38 @@
+- generic [active] [ref=e1]:
+  - generic "YouTube 视频播放器" [ref=e5]:
+    - button "播放" [ref=e9] [cursor=pointer]
+    - button [ref=e12] [cursor=pointer]:
+      - img "频道水印" [ref=e13]
+    - generic [ref=e14]:
+      - generic [ref=e15] [cursor=pointer]:
+        - slider "播放滑块" [ref=e16]
+        - generic:
+          - generic:
+            - generic:
+              - slider "点击或滚动面板可进行精确跳转。"
+      - generic [ref=e25]:
+        - generic [ref=e26]:
+          - button "播放 (k)" [ref=e27] [cursor=pointer]
+          - generic [ref=e28]:
+            - button "静音 (m)" [ref=e30] [cursor=pointer]
+            - slider "音量":
+              - generic [ref=e31] [cursor=pointer]
+          - button "0 分钟 0 秒/3 分钟 33 秒" [ref=e34] [cursor=pointer]: 0:00 / 3:33
+        - generic [ref=e35]:
+          - generic [ref=e36]:
+            - button "无法显示字幕" [ref=e37] [cursor=pointer]
+            - button "设置" [ref=e39] [cursor=pointer]
+          - generic [ref=e40]:
+            - button "影院模式 (t)" [ref=e41] [cursor=pointer]
+            - button "全屏 (f)" [ref=e42] [cursor=pointer]
+  - banner [ref=e66]:
+    - generic [ref=e68]:
+      - generic [ref=e69]:
+        - button "导视" [ref=e71] [cursor=pointer]
+        - generic [ref=e73]:
+          - link:
+            - /url: /
+      - search [ref=e75]:
+        - generic [ref=e77]:
+          - combobox [ref=e80]
+          - button "Search" [ref=e81] [cursor=pointer]

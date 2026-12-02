@@ -16,7 +16,7 @@
 </p>
 
 [![CI](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml/badge.svg)](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml)
-[![version](https://img.shields.io/badge/version-9.24.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
+[![version](https://img.shields.io/badge/version-9.25.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
 [![license](https://img.shields.io/badge/license-MIT-4ecca3)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-86%2F86-3a8ee6)](tests/run-tests.js)
 [![userscript](https://img.shields.io/badge/Tampermonkey-Edge%20%7C%20Chrome%20%7C%20Firefox-7C5CBF)](https://www.tampermonkey.net/)
@@ -167,8 +167,10 @@ User: 打开 BV 号的课程页
 ```
 User: 打开 youtube.com/watch?v=…
   → 认领：/watch?v= 命中 YouTube 规则表
-  → 从播放器响应里解析字幕轨道（TTML 双形态时间戳全兼容）
-  → 自动字幕标注为 AI，导出 SRT / VTT 挂播放器
+  → 有字幕：从播放器响应里解析字幕轨道（TTML 双形态时间戳全兼容）
+  → 没字幕：v9.25 起借页面播放器录制 —— 静音 16 倍速播一遍、抓 PCM 转写，
+    录完把播放位置/倍速原样奉还；广告段不入稿、时间轴补偿
+  → 导出 SRT / VTT 挂播放器
 ```
 
 **场景 3 · 别人博客里嵌的播放器 / 任意网页 `<video>`**
@@ -188,6 +190,7 @@ User: 打开一个嵌了 player.bilibili.com/player.html 的网页
 - **认领表引擎 (SiteMatch)** — 站点与页面形态的识别集中成一张可测试的表，不再散在正则里；没有播放器的页面一律不认领——认领了却取不到字幕，比不认领更伤信任。见 `modules/site-match.js`
 - **四层转写防线 (fallback ladder)** — 分段解码（首选，不播放、内存恒定）→ 整段直传（≤40MB）→ 解码切片（16kHz）→ 静音播放录制（兜底）；前一路不通自动走下一路，一条路堵不死
 - **并发流水线 (AsrPipeline)** — 准备（下载 + 解码 + 转 WAV）与转写各成一个池，转写 3 路并发、按批号保序提交；429 现场降档，网络抖动指数退避重试，静音批次跳过识别。批次切法不变，所以**识别内容与串行逐字节相同**，省的是等待不是精度。见 `modules/asr-pipeline.js`
+- **YouTube 播放器录制 (ElementRecord)** — 音频流带签名取不下来，但播放器在播：静音 16 倍速借播放器播一遍、抓 PCM 转写，录完位置/倍速/播放态原样奉还；广告段丢弃并补偿时间轴；音频图按元素复用（每个媒体元素只能被接管一次，关图会让视频永久哑）。真机 213s 视频 ≈ 13 秒录完
 - **断点闸门 (SegResume)** — 每批约 2 分钟音频转完即落盘，刷新 / 误关 / 断网后重转自动跳过已完成部分，**不花第二遍钱**；断点按「BV 号 + P 号 + 音频地址」识别，24 小时有效
 - **厂商无关层 (AI_PROVIDERS)** — 转写与翻译的厂商可切换（硅基流动 / OpenAI / DeepSeek / OpenRouter / 自定义 OpenAI 兼容端点），Key 与模型在设置里随手改；DeepSeek 明确标记无音频端点，避免点了转写却 404
 - **三层质量层 (TranscriptQuality)** — 第 1 层热词注入（词来自视频自己的标题/简介/标签，**免费**，账号不支持自动降级）→ 第 2 层 LLM 纠错（默认关，按调用计费，条目数/顺序一变整批拒绝）→ 第 3 层标点恢复 + 断句合并 + 相邻重复行去重（默认开）
@@ -250,8 +253,8 @@ node tests/check-docs.js             # 版本号 / 测试数不得漂移
 ```text
 结果：86 通过，0 失败
 PASS 14/14（并发流水线）
-PASS 89 条（全部通过）
-结果：全部一致（版本 9.24.0 · 用例 86）
+PASS 96 条（全部通过）
+结果：全部一致（版本 9.25.0 · 用例 86）
 ```
 
 ---

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         全网视频字幕提取 · AI 转写版
 // @namespace    https://github.com/huanweide/bili-subtitle
-// @version      9.28.0
+// @version      9.29.0
 // @description  在任意网页视频上悬浮按钮，一键提取字幕：B站官方字幕（WBI 签名）、YouTube 字幕、任意站点的 WebVTT 字幕；无字幕时自动 AI 语音转写（可切厂商：硅基流动 SenseVoice / OpenAI / DeepSeek / OpenRouter / 自定义 OpenAI 兼容端点，Key 与模型均可在设置里改）；解析结果留存：切换视频不再中断正在跑的转写，完成后自动归档最近 5 个视频，可逐条查看与复制；搜索页贴 BV 号/链接可「远程直取」字幕（不跳页），多 P 合集会列出每个分 P，点哪个取哪个。
 // @author       ReTri
 // @icon         https://www.bilibili.com/favicon.ico
@@ -2030,8 +2030,8 @@
     ytKey: GM_getValue('bsr_yt_key', ''),
     searchPlatform: GM_getValue('bsr_search_platform', 'bilibili'),
     customHotwords: GM_getValue('bsr_custom_hotwords', ''),
-    // v9.6 换分 P（?p=2）后自动重新获取字幕：同视频换 P 只多一次字幕接口请求，不烧 ASR 额度，默认开
-    autoFetchOnPageSwitch: GM_getValue('bsr_auto_fetch_page', true),
+    // v9.29：换分P后自动获取字幕改为默认关（用户要求：任何视频都不能自动解析，必须手动点）
+    autoFetchOnPageSwitch: GM_getValue('bsr_auto_fetch_page', false),
     autoFetch: GM_getValue('bsr_auto_fetch', false),   // 进入视频自动获取字幕并复制（默认关，避免一开页就烧额度）
     // v9.6 导出形态按钮（AI 文本 / 锚点稿）的动作：copy=只复制（默认）/ download=只下载 / both=复制+下载
     exportMode: GM_getValue('bsr_export_mode', 'copy'),
@@ -2042,6 +2042,21 @@
     // v9.10 点击字幕行跳到视频对应时间（同类脚本的标配交互），默认开
     clickSeekOn: GM_getValue('bsr_click_seek', true)
   };
+  // v9.29：一次性迁移——旧版默认开启过「自动获取 / 自动转写」，老用户本地存的 true 会让每个视频
+  // 一打开就自动解析（甚至一直烧 ASR 额度）。按「不能自动」要求，首次运行 9.29 强制全部关掉。
+  try {
+    if (!GM_getValue('bsr_auto_off_v929', false)) {
+      GM_setValue('bsr_auto_fetch', false);
+      GM_setValue('bsr_auto_fetch_page', false);
+      GM_setValue('bsr_asr_enable', false);
+      GM_setValue('bsr_asr_fallback', false);
+      GM_setValue('bsr_auto_off_v929', true);
+      SETTINGS.autoFetch = false;
+      SETTINGS.autoFetchOnPageSwitch = false;
+      SETTINGS.asrEnable = false;
+      SETTINGS.asrFallback = false;
+    }
+  } catch (eMig) {}
   function saveSettings() {
     try {
       GM_setValue('bsr_ai_key', SETTINGS.aiKey);
@@ -3278,7 +3293,9 @@
       S.err = '未配置 AI API Key（⚙ 设置 → 选厂商并填入 Key' + (pk.freeNote ? '；' + pk.freeNote : '') + '）';
       S.loading = false; render(); return;
     }
-    var ck = 'asr_' + (S.bvid || S.videoId || S.aid || S.title);
+    // v9.29：ASR 缓存必须带分P身份（page + cid）。旧键只有 bvid：P2 转完后点 P1/P3 会直接命中 P2 的缓存，
+    // 界面立刻「成功」但正文是 P2 的——这就是「虚假的解析成功、每个 P 内容一模一样」的根因。
+    var ck = 'asr_' + (S.bvid || S.videoId || S.aid || S.title) + '_p' + (S.page || 1) + '_c' + (S.cid || '');
     if (cache[ck]) {
       S.body = cache[ck]; S.lan = 'ASR·缓存';
       S.loading = false; render(); toast('已使用上次转写结果'); return;
@@ -5587,7 +5604,7 @@
       '      <div class="bsr-st" id="bsrSearchStatus"></div>' +
       '      <div id="bsrSearchResults"></div>' +
       '    </div>' +
-      '    <div class="bsr-set" id="bsrSetToggle">⚙ 设置（AI 转写 / 翻译）<span style="float:right;font-weight:400;color:#b0b0ba;font-size:11px">v9.28.0</span></div>' +
+      '    <div class="bsr-set" id="bsrSetToggle">⚙ 设置（AI 转写 / 翻译）<span style="float:right;font-weight:400;color:#b0b0ba;font-size:11px">v9.29.0</span></div>' +
       '    <div class="bsr-setbox" id="bsrSetBox">' +
       '      <div class="bsr-set" style="margin-top:0">▍第一步 · 配置 AI（只有「无字幕要转写」或「要翻译」时才需要）</div>' +
       '      <div class="bsr-model-note">视频自带字幕时，不用 Key 也能取。这里是给「没有字幕、要 AI 听音频转文字」准备的。</div>' +

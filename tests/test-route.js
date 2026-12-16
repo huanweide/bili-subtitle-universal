@@ -203,7 +203,8 @@ test('B5 分 P 号在 reset 时从 URL 读（导出文件名才不会一直写 P
 });
 
 test('B6 「换 P 自动获取」设置项：读取 / 保存 / 回填三处齐全', function () {
-  ok(/autoFetchOnPageSwitch: GM_getValue\('bsr_auto_fetch_page', true\)/.test(SRC), '要有默认值 true 的读取');
+  ok(/autoFetchOnPageSwitch: GM_getValue\('bsr_auto_fetch_page', false\)/.test(SRC), 'v9.29 起默认值必须是 false（不能自动解析）');
+  ok(/bsr_auto_off_v929/.test(SRC), '旧存储的 autoFetch/autoFetchOnPageSwitch/asrEnable/asrFallback=true 必须一次性迁移关掉');
   ok(/GM_setValue\('bsr_auto_fetch_page', SETTINGS\.autoFetchOnPageSwitch\)/.test(SRC), '要落盘');
   ok(/#bsrAutoFetchPage'\)\.checked = SETTINGS\.autoFetchOnPageSwitch/.test(SRC), '要回填 UI');
   ok(/id="bsrAutoFetchPage"/.test(SRC), '设置面板要有这个控件');

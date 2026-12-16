@@ -431,7 +431,7 @@ test('G4 清除按钮同时清偏移与裁剪', function () {
 });
 
 test('G5 换视频必须清掉检索词与时间轴校正（否则上一条的筛选套到新视频上）', function () {
-  var body = SRC.slice(SRC.indexOf('function resetForNewVideo()'), SRC.indexOf('function resetForNewVideo()') + 900);
+  var body = SRC.slice(SRC.indexOf('function resetForNewVideo()'), SRC.indexOf('function resetForNewVideo()') + 1600);
   ok(/state\.searchKw = ''; state\.shiftSec = 0; state\.rangeFrom = 0;/.test(body), 'reset 里必须清三项');
 });
 

@@ -68,7 +68,8 @@ function buildHarness(adapterCode) {
     'module.exports = { runAsr: runAsr, state: state, called: called };'
   ];
   const module = { exports: {} };
-  new Function('module', lines.join('\n'))(module);
+  const PartIdentity = require(path.join(__dirname, '..', 'modules', 'part-identity.js'));
+  new Function('module', 'PartIdentity', lines.join('\n'))(module, PartIdentity);
   return module.exports;
 }
 

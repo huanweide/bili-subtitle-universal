@@ -64,7 +64,10 @@ check('CandidateScorer 已实例化', /var CandidateScorer = createCandidateScor
 check('SearchFilter 已实例化', /var SearchFilter = createSearchFilterModule\(\);/.test(SRC));
 check('TranscriptQuality 已实例化', /var TranscriptQuality = createTranscriptQualityModule\(\);/.test(SRC));
 check('PartBatch 已实例化', /var PartBatch = createPartBatchModule\(\);/.test(SRC));
-check('ASR 缓存键带分P身份（page+cid），不再按 bvid 串台', /var ck = 'asr_' \+ \(S\.bvid \|\| S\.videoId \|\| S\.aid \|\| S\.title\) \+ '_p' \+ \(S\.page \|\| 1\) \+ '_c' \+ \(S\.cid \|\| ''\)/.test(SRC));
+check('ASR 缓存键统一走 PartIdentity.asrKey（分P身份含 page+cid）', /var ck = PartIdentity\.asrKey\(S\);/.test(SRC) && /PartIdentity\.subKey\(state, lan\)/.test(SRC));
+check('切视频时活动任务换新 state，旧任务上下文不被清空', /function resetForNewVideo\(\)[\s\S]{0,1400}state = makeState\(\); pageState = state;/.test(SRC));
+check('分P覆盖只作用于同一任务上下文', /partOverride && partOverride\.ctx === state/.test(SRC) && /partOverride = \{ ctx: S, bvid: bv, page: pn \}/.test(SRC));
+check('热词读取优先活动任务自己的上下文', /var hs = \(jobActive && jobActive\.state\) \? jobActive\.state : state;/.test(SRC));
 check('旧版自动获取/自动转写开关会一次性迁移关闭', /bsr_auto_off_v929/.test(SRC) && /SETTINGS\.autoFetch = false;/.test(SRC));
 check('PartBatch.mergeParts 有调用方', (SRC.match(/PartBatch\.mergeParts\(/g) || []).length >= 1);
 check('PartBatch.toggle 有调用方', (SRC.match(/PartBatch\.toggle\(/g) || []).length >= 1);

@@ -11,6 +11,7 @@ const modules = [
   { file: 'transcript-quality.js', init: 'var TranscriptQuality = createTranscriptQualityModule();' },
   { file: 'seg-resume.js', init: 'var SegResume = createSegResumeModule();' },
   { file: 'asr-pipeline.js', init: 'var AsrPipeline = createAsrPipelineModule();' },
+  { file: 'part-identity.js', init: 'var PartIdentity = createPartIdentityModule();' },
   { file: 'part-batch.js', init: 'var PartBatch = createPartBatchModule();' },
   { file: 'route-identity.js', init: 'var RouteIdentity = createRouteIdentityModule();' },
   { file: 'site-match.js', init: 'var SiteMatch = createSiteMatchModule();' },

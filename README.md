@@ -16,7 +16,7 @@
 </p>
 
 [![CI](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml/badge.svg)](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml)
-[![version](https://img.shields.io/badge/version-9.29.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
+[![version](https://img.shields.io/badge/version-9.30.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
 [![license](https://img.shields.io/badge/license-MIT-4ecca3)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-86%2F86-3a8ee6)](tests/run-tests.js)
 [![userscript](https://img.shields.io/badge/Tampermonkey-Edge%20%7C%20Chrome%20%7C%20Firefox-7C5CBF)](https://www.tampermonkey.net/)
@@ -250,6 +250,7 @@ node tests/test-asr.js               # 17 条并发流水线用例
 node tests/test-claims.js            # README 承诺 → 源码证据矩阵
 node tests/test-audio-acquire.js     # 回归：拿到音频地址必须真的下载/转写（5 条）
 node tests/test-parts.js             # 分P多选与融合纯逻辑（6 条）
+node tests/test-part-identity.js     # 分P身份 / 缓存键 / 历史槽（7 条）
 node tests/check-docs.js             # 版本号 / 测试数不得漂移
 ```
 
@@ -259,7 +260,8 @@ PASS 17/17（并发流水线）
 PASS 100 条（全部通过）
 PASS 5/5（音频获取回归）
 PASS 6/6（分P多选融合）
-结果：全部一致（版本 9.29.0 · 用例 86）
+PASS 7/7（分P身份）
+结果：全部一致（版本 9.30.0 · 用例 86）
 ```
 
 ---
@@ -279,8 +281,9 @@ PASS 6/6（分P多选融合）
 | `node tests/test-claims.js` | 全功能验证矩阵：README 每条承诺都要能在源码里指到证据 |
 | `node tests/test-audio-acquire.js` | 音频获取回归：拿到音频地址必须真下载 / 转写，元素录制路径不回归 |
 | `node tests/test-parts.js` | 分P勾选 / 按 P 号排序 / 融合拼接纯逻辑 |
+| `node tests/test-part-identity.js` | 分P身份：ASR/字幕缓存键、同分P判定、历史去重槽、分P链接（7 条） |
 | `node scripts/verify/multip-smoke.js` | jsdom 端到端冒烟：分P列表、勾选融合、SPA 切 P 点击获取字幕（依赖本机 jsdom） |
-| `node scripts/verify/real-multip-test.js` | 真机多P TDD：真实 Chromium + 真实 B 站多P页 + 真接口，验证分P列表/逐P解析/融合不串台/无自动解析（18 条，需网络与 playwright-core） |
+| `node scripts/verify/real-multip-test.js` | 真机多P TDD：真实 Chromium + 真实 B 站多P页 + 真接口，验证分P列表/逐P解析/融合不串台/无自动解析/连点去重/解析中切P/部分失败融合（28 条，需网络与 playwright-core） |
 | `node tests/test-roundtrip.js` | 导出 → 再解析往返一致（SRT / VTT 写出来再读回来逐条相同） |
 | `node tests/check-docs.js` | 文档一致性门禁：版本号 / 测试数漂移即红 |
 | `node build.js` | 把 `modules/*.js` 同步进 `bili-subtitle.user.js` 的 build:modules 区 |
@@ -432,6 +435,7 @@ myvendor: {
 - ✅ v9.26 修复转写空结果 · v9.27 主面板分P列表 + 勾选融合 + SPA 切 P 即时响应
 - ✅ v9.28 空结果真实原因上抛 + 坏断点自愈
 - ✅ v9.29 修复分P共用ASR缓存假成功 + 旧自动开关一次性关闭（真机多P TDD 18/18）
+- ✅ v9.30 分P身份收口到 PartIdentity + 任务上下文隔离（真机深测 28/28、单元测试全绿）
 - ⬜ **下一步**：真实站点字幕语料回归集（fixtures）
 - ⬜ YouTube 音频解流签名（解开后无字幕也能转写）
 - ⬜ 更多站点：西瓜 / 腾讯视频 / 微博视频 / Vimeo

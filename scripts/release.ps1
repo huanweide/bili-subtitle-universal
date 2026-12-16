@@ -28,6 +28,9 @@ if ($LASTEXITCODE -ne 0) { throw "音频获取回归失败，已中止" }
 # v9.27：分P多选融合纯逻辑进发布链
 node tests/test-parts.js
 if ($LASTEXITCODE -ne 0) { throw "分P多选融合测试失败，已中止" }
+# v9.30：分P身份收口进发布链（缓存键/历史槽/链接统一走 PartIdentity）
+node tests/test-part-identity.js
+if ($LASTEXITCODE -ne 0) { throw "分P身份模块测试失败，已中止" }
 
 Write-Host "[3/5] 提交" -ForegroundColor Cyan
 $dirty = git status --porcelain

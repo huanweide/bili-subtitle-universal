@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## 9.30.0 · 深度真机测试 + 架构收口：分P身份统一（PartIdentity）+ 任务上下文真正隔离
+
+**真机深度测试（`scripts/verify/real-multip-test.js`，18 → 28 条）**：真实 Chromium 打开真实 B 站多P页 BV1A4UMzqEdT，分P元数据/字幕接口/音频地址走真实 B 站接口；本机无硅基流动 Key，音频字节与 ASR 返回仍是可控桩。新增：
+- **F 连点同一 P 两次**：只请求一次该 P 的音频地址、只保存一条结果。
+- **G 解析 P3 途中切到 P2**：修复前 P3 未归档；新页面报「AI 转写失败：Cannot set properties of null (setting 'stage')」；标题还停在 P3。修复后 P3 照常归档到 P3，新页面干净显示 P2、无旧任务报错、不显示 P3 正文。
+- **H 融合时 P3 鉴权失败**：P1+P2 如实融合，P3 不写历史、行上显式报错；401 只请求一次不重试。
+- 修复前 G1–G3 红，修复后真机 **28/28**；全部单元测试通过。
+
+**架构改进 1：分P身份收口** —— 新增深模块 `modules/part-identity.js`（7 条单测）：`asrKey` / `subKey` / `samePart` / `historySlot` / `biliUrl` 由一处定义「这是哪个分P」。`runAsr`、`fetchBody`、`findPartJob`、`pushHistory`、历史链接全部改用它，杜绝「缓存键各写各的、改漏一处就串台」。
+
+**架构改进 2：任务上下文真正隔离** —— 切视频/切P时若有活动任务，`resetForNewVideo` 给新页面另起一份 state（旧任务手里的那份不再被清空）；分P覆盖只对同一份任务上下文生效；`runOnePart` 锁定自己的上下文并在切走后不再碰新页面；热词读取优先活动任务自己的元数据。根因是 v9.17 注释宣称「每个任务一份 state」，代码里实际只有一个 `makeState()` 调用点。
+
 ## 9.29.0 · 真机抓出两处真问题：分P共用 ASR 缓存导致「假成功」，旧自动开关导致「每个视频自动解析」
 
 **真机 TDD 证据**（`scripts/verify/real-multip-test.js`）：真实 Chromium 打开 B 站多P视频 BV1A4UMzqEdT，分P元数据/字幕接口/音频地址全部走真实 B 站接口（音频字节与 ASR 返回因本机无 Key 用可控桩），修复前 12/18、修复后 18/18。

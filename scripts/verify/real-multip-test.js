@@ -31,11 +31,14 @@ function wavBase64() {
 const WAV_B64 = wavBase64();
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-async function openPage(browser, preset) {
+async function openPage(browser, preset, opts) {
+  opts = opts || {};
   const ctx = await browser.newContext({ locale: 'zh-CN', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' });
   const page = await ctx.newPage();
   const logs = [], gmReqs = [], playCids = [], asrTexts = [];
   let lastPlayCid = 0;
+  let gateResolve = null;
+  const gate = opts.holdAsr ? new Promise(res => { gateResolve = res; }) : null;
   page.on('console', m => { const t = m.text(); if (t.indexOf('全网字幕') >= 0) logs.push(t); });
   page.on('pageerror', e => logs.push('[pageerror] ' + e.message));
   await page.exposeFunction('__gmXhr', async (o) => {
@@ -56,9 +59,13 @@ async function openPage(browser, preset) {
   });
   await page.exposeFunction('__asrText', async () => {
     const pn = Object.keys(CIDS).find(k => CIDS[k] === lastPlayCid) || '0';
-    const txt = MARKS[pn] || ('未知cid:' + lastPlayCid);
-    asrTexts.push({ cid: lastPlayCid, pn: Number(pn), txt });
-    return JSON.stringify({ text: txt });
+    const fail = opts.failPn && Number(pn) === Number(opts.failPn);
+    const failStatus = opts.failStatus || 400;
+    const txt = fail ? '' : (MARKS[pn] || ('未知cid:' + lastPlayCid));
+    asrTexts.push({ cid: lastPlayCid, pn: Number(pn), txt, status: fail ? failStatus : 200 });
+    if (gate) await gate;
+    await sleep(opts.asrDelayMs == null ? 30 : opts.asrDelayMs);
+    return { status: fail ? failStatus : 200, text: fail ? JSON.stringify({ error: { message: failStatus === 401 ? 'unauthorized' : 'mock ASR rejected' } }) : JSON.stringify({ text: txt }) };
   });
   await page.goto(VIDEO_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForTimeout(1500);
@@ -72,7 +79,7 @@ async function openPage(browser, preset) {
     window.GM_xmlhttpRequest = (o) => {
       const url = String(o.url || '');
       if (url.indexOf('/audio/transcriptions') >= 0) {
-        window.__asrText().then((t) => { setTimeout(() => { if (o.onload) o.onload({ status: 200, responseText: t, response: t }); }, 30); });
+        window.__asrText().then((r) => { if (o.onload) o.onload({ status: r.status || 200, responseText: r.text, response: r.text }); });
         return;
       }
       const rt = o.responseType || 'text';
@@ -90,7 +97,7 @@ async function openPage(browser, preset) {
   }, preset);
   await page.addScriptTag({ content: SRC });
   await page.waitForTimeout(3500);
-  return { ctx, page, logs, gmReqs, playCids, asrTexts, getStore: () => page.evaluate(() => window.__gmStore) };
+  return { ctx, page, logs, gmReqs, playCids, asrTexts, getStore: () => page.evaluate(() => window.__gmStore), releaseAsr: () => { if (gateResolve) gateResolve(); } };
 }
 
 let pass = 0, fail = 0;
@@ -176,6 +183,49 @@ async function waitFor(fn, ms) {
   ok('E1 旧存储里的自动开关被迁移关闭', storeE['bsr_auto_fetch'] !== true && storeE['bsr_asr_enable'] !== true && storeE['bsr_auto_fetch_page'] !== true, JSON.stringify({ af: storeE['bsr_auto_fetch'], en: storeE['bsr_asr_enable'], pg: storeE['bsr_auto_fetch_page'] }));
   ok('E2 即便旧设置是 true，打开视频也不会自动解析（无 playurl/ASR/历史）', E.playCids.length === 0 && E.asrTexts.length === 0 && !storeE['bsr_jobs_v1'], 'playCids=' + E.playCids.join(',') + ' asr=' + E.asrTexts.length + ' hist=' + (storeE['bsr_jobs_v1'] || '').slice(0, 60));
   await E.ctx.close();
+
+  // ---------- F. 连点同一 P 两次：只解析一次、只存一条，不重复请求 ----------
+  const F = await openPage(browser, BASE_KEY);
+  await F.page.evaluate(() => { const b = document.querySelector('.bsr-mp-row[data-page="2"] .bsr-mp-btn'); b.click(); b.click(); });
+  const gotF = await waitFor(async () => { const s = await F.getStore(); return !!(s['bsr_jobs_v1'] && s['bsr_jobs_v1'].indexOf(MARKS[2]) >= 0); }, 20000);
+  await sleep(600);
+  const histF = JSON.parse((await F.getStore())['bsr_jobs_v1'] || '[]');
+  ok('F1 连点 P2 只产出并保存一条 P2 结果', gotF && histF.filter(h => Number(h.page) === 2).length === 1 && histF.filter(h => Number(h.page) === 2 && JSON.stringify(h.body).indexOf(MARKS[2]) >= 0).length === 1, JSON.stringify(histF.map(h => ({ page: h.page, src: h.source, text: (h.body || []).map(x => x.content).join('').slice(0, 20) }))));
+  ok('F2 连点 P2 只请求一次 P2 的音频地址', F.playCids.filter(c => c === CIDS[2]).length === 1, 'playCids=' + F.playCids.join(','));
+  await F.ctx.close();
+
+  // ---------- G. 解析中途切分P：旧任务不能把新页面弄崩，也不能把新页面结果弄脏 ----------
+  const G = await openPage(browser, BASE_KEY, { holdAsr: true });
+  await G.page.evaluate(() => { document.querySelector('.bsr-mp-row[data-page="3"] .bsr-mp-btn').click(); });
+  const gotGReq = await waitFor(() => G.asrTexts.length > 0, 20000);
+  await G.page.evaluate((bv) => { history.pushState({}, '', '/video/' + bv + '/?p=2'); }, BVID);
+  await sleep(1200);
+  G.releaseAsr();
+  await sleep(4000);
+  const storeG = await G.getStore();
+  const histG = JSON.parse(storeG['bsr_jobs_v1'] || '[]');
+  const gSnap = await G.page.evaluate(() => ({ title: (document.querySelector('#bsrTitle') || {}).textContent || '', status: (document.querySelector('#bsrStatus') || {}).textContent || '', out: (document.querySelector('#bsrOut') || {}).textContent || '', rows: Array.from(document.querySelectorAll('#bsrMultiP .bsr-mp-row')).map(r => r.getAttribute('data-page') + ':' + r.className) }));
+  ok('G1 解析 P3 时切到 P2，P3 任务仍完成并归属 P3', gotGReq && histG.some(h => Number(h.page) === 3 && JSON.stringify(h.body || []).indexOf(MARKS[3]) >= 0), 'gotReq=' + gotGReq + ' hist=' + JSON.stringify(histG.map(h => ({ page: h.page, text: (h.body || []).map(x => x.content).join('').slice(0, 24) }))));
+  ok('G2 切分P后新页面不被旧任务报错污染', !/AI 转写失败|Cannot (set|read) properties/.test(gSnap.status), gSnap.status);
+  ok('G3 新页面标题与当前分P同步（P2）', /Part2_中部/.test(gSnap.title) && !/^P3/.test(gSnap.title), gSnap.title.slice(0, 80));
+  ok('G4 新页面正文区不出现旧 P3 的内容', gSnap.out.indexOf(MARKS[3]) < 0, gSnap.out.slice(0, 100));
+  await G.ctx.close();
+
+  // ---------- H. 融合时 P3 失败：P1/P2 如实融合，P3 报错且不伪造内容 ----------
+  const H = await openPage(browser, BASE_KEY, { failPn: 3, failStatus: 401 });
+  for (const p of [1, 2, 3]) { await H.page.evaluate((pn) => { document.querySelector('.bsr-mp-check[data-page="' + pn + '"]').click(); }, p); await sleep(30); }
+  await H.page.evaluate(() => { document.querySelector('#bsrMpMerge').click(); });
+  const gotH = await waitFor(async () => { const s = await H.getStore(); return !!(s['bsr_jobs_v1'] && s['bsr_jobs_v1'].indexOf('"source":"融合"') >= 0); }, 50000);
+  await sleep(500);
+  const histH = JSON.parse((await H.getStore())['bsr_jobs_v1'] || '[]');
+  const mergedH = histH.find(h => h.source === '融合');
+  const hTxt = mergedH ? mergedH.body.map(x => x.content).join('\n') : '';
+  const hRows = await H.page.evaluate(() => Array.from(document.querySelectorAll('#bsrMultiP .bsr-mp-row')).map(r => r.getAttribute('data-page') + ':' + r.className));
+  ok('H1 P3 转写失败时融合条目仍生成，只含 P1+P2', gotH && !!mergedH && hTxt.indexOf(MARKS[1]) >= 0 && hTxt.indexOf(MARKS[2]) >= 0 && hTxt.indexOf(MARKS[3]) < 0 && /===== P1 /.test(hTxt) && /===== P2 /.test(hTxt) && !/===== P3 /.test(hTxt), hTxt.slice(0, 200));
+  ok('H2 P3 失败不写进历史（没有假 P3 结果）', !histH.some(h => Number(h.page) === 3), JSON.stringify(histH.map(h => h.page)));
+  ok('H3 P3 行显式报错而不是假装完成', hRows.some(x => x.startsWith('3:') && x.indexOf('bad') >= 0), hRows.join(' ; '));
+  ok('H4 P3 确实收到了 ASR 失败响应，且鉴权错误不重试（只请求一次）', H.asrTexts.filter(x => x.pn === 3 && x.status === 401).length === 1, JSON.stringify(H.asrTexts));
+  await H.ctx.close();
 
   await browser.close();
   console.log('----------------------------------------');

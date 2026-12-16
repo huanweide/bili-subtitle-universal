@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         全网视频字幕提取 · AI 转写版
 // @namespace    https://github.com/huanweide/bili-subtitle
-// @version      9.29.0
+// @version      9.30.0
 // @description  在任意网页视频上悬浮按钮，一键提取字幕：B站官方字幕（WBI 签名）、YouTube 字幕、任意站点的 WebVTT 字幕；无字幕时自动 AI 语音转写（可切厂商：硅基流动 SenseVoice / OpenAI / DeepSeek / OpenRouter / 自定义 OpenAI 兼容端点，Key 与模型均可在设置里改）；解析结果留存：切换视频不再中断正在跑的转写，完成后自动归档最近 5 个视频，可逐条查看与复制；搜索页贴 BV 号/链接可「远程直取」字幕（不跳页），多 P 合集会列出每个分 P，点哪个取哪个。
 // @author       ReTri
 // @icon         https://www.bilibili.com/favicon.ico
@@ -1211,6 +1211,70 @@
   }
   var AsrPipeline = createAsrPipelineModule();
   /**
+   * 分P身份（v9.30）：一条视频在「哪一集 / 哪一个分P」的唯一说法。
+   *
+   * 背景：分P身份原先散在五处各拼各的——runAsr 的 ASR 内存缓存按 bvid 做键、
+   * fetchBody 的字幕缓存按 cid+语言、历史去重按 bvid+page、分P队列按 bvid+page、
+   * 断点续传按 bvid+cid+音频地址。v9.29 的「P2 转完，P1/P3 命中 P2 缓存」就是
+   * 其中一处漏了 page/cid。把「什么算同一个分P」「缓存键长什么样」收进这里，
+   * 所有调用点只认这一套规则，改一次全链路生效。
+   *
+   * 约束：纯函数，不碰 DOM / GM API，Node 里可直接单测。
+   */
+  function createPartIdentityModule() {
+    function normPage(v) {
+      var n = Math.floor(Number(v) || 0);
+      return n > 0 ? n : 1;
+    }
+  
+    // 一个分P的规范身份串：站点视频号（bvid / videoId / aid / 标题兜底）+ P 号 + cid。
+    // 任意一个变化都必须是不同的键（同 bvid 不同 P、同 P 不同 cid 都不能串）。
+    function partKey(ctx) {
+      var s = ctx || {};
+      return String(s.bvid || s.videoId || s.aid || s.title || '') +
+        '|p' + normPage(s.page) +
+        '|c' + (s.cid == null ? '' : String(s.cid));
+    }
+  
+    // ASR 转写结果的内存缓存键
+    function asrKey(ctx) { return 'asr_' + partKey(ctx); }
+  
+    // 官方字幕正文的内存缓存键（同一分P不同语言也分开）
+    function subKey(ctx, lan) { return 'sub_' + partKey(ctx) + '|' + String(lan == null ? '' : lan); }
+  
+    // 历史里「同一个分P」的判定：bvid 必须相同且 P 号相同（融合条目 page=0 不参与 findPartJob）
+    function samePart(a, b) {
+      if (!a || !b) return false;
+      var ab = String(a.bvid || ''), bb = String(b.bvid || '');
+      if (!ab || ab !== bb) return false;
+      return (Number(a.page) || 1) === (Number(b.page) || 1);
+    }
+  
+    // 历史去重槽：同视频同P（不论来源是官方字幕还是 ASR）互相顶替；融合条目单独一个槽
+    function historySlot(entry) {
+      var e = entry || {};
+      var merged = e.source === '融合';
+      return String(e.bvid || '') + '|p' + (merged ? 0 : (Number(e.page) || 1)) + '|' + (merged ? 'merge' : 'part');
+    }
+  
+    // B 站分P历史链接（P1 不带 ?p，P2+ 带）
+    function biliUrl(bvid, page) {
+      var p = normPage(page);
+      return 'https://www.bilibili.com/video/' + (bvid || '') + (p > 1 ? '?p=' + p : '');
+    }
+  
+    return {
+      pageOf: normPage,
+      partKey: partKey,
+      asrKey: asrKey,
+      subKey: subKey,
+      samePart: samePart,
+      historySlot: historySlot,
+      biliUrl: biliUrl
+    };
+  }
+  var PartIdentity = createPartIdentityModule();
+  /**
    * 分P批量选择与融合的纯逻辑（v9.27）。
    * 不碰 DOM / GM API，便于单测：勾选态、按 P 号排序、融合正文。
    */
@@ -1956,7 +2020,7 @@
   function findPartJob(bvid, page) {
     for (var i = 0; i < jobHistory.length; i++) {
       var h = jobHistory[i];
-      if (h && h.bvid === bvid && Number(h.page) === Number(page)
+      if (h && PartIdentity.samePart(h, { bvid: bvid, page: page })
         && h.source !== '融合' && h.source !== '分P信息' && h.body && h.body.length) return h;
     }
     return null;
@@ -1979,13 +2043,11 @@
     // v9.21.3：「分P信息」是只有标题+链接的轻量条目，允许没有字幕正文；
     // 其它来源仍然拒绝空结果，避免把失败任务存成历史。
     if ((!entry.body || !entry.body.length) && entry.source !== '分P信息') return null;
-    // 同一视频的不同 P 是不同结果：去重键要用 bvid + page，不能只按 bvid。
+    // v9.30：去重槽由 PartIdentity.historySlot 统一给出（同视频同P顶替；融合单独占位）
+    var slot = PartIdentity.historySlot(entry);
     for (var i = 0; i < jobHistory.length; i++) {
       var he = jobHistory[i];
-      // 融合条目（page=0）单独占一个位置，不能把 P1 顶掉
-      if (he.bvid && he.bvid === entry.bvid
-        && (he.source === '融合') === (entry.source === '融合')
-        && (he.page || 1) === (entry.page || 1)) { jobHistory.splice(i, 1); break; }
+      if (he.bvid && he.bvid === entry.bvid && PartIdentity.historySlot(he) === slot) { jobHistory.splice(i, 1); break; }
     }
     jobHistory.unshift(entry);
     trimHistory();
@@ -2478,7 +2540,8 @@
       // v9.27：分P批量解析时用 partOverride 指定目标 P（不改地址栏、不动播放器），
       // 接口一律按 cid 取该 P 的字幕/音频；否则仍以当前 URL 的 ?p= 为准。
       state.page = up.page || 1;   // 当前 URL 的分P（保留既有规则与断言）
-      if (partOverride && partOverride.bvid === state.bvid && partOverride.page) state.page = Number(partOverride.page) || state.page;
+      // v9.30：只认「同一份任务上下文」的覆盖——切P/切视频换了新 state 后，旧分P解析不得把新页面拽回去
+      if (partOverride && partOverride.ctx === state && partOverride.bvid === state.bvid && partOverride.page) state.page = Number(partOverride.page) || state.page;
       var wantPage = state.page;
       if (state.bvid) {
         try {
@@ -3114,7 +3177,9 @@
   var hotwordsFallbackDone = false;
   function currentHotwords() {
     if (!SETTINGS.hotwordsOn || hotwordsFallbackDone) return [];
-    var meta = { title: state.title, author: state.up, desc: state.desc, category: state.category, tags: state.tags };
+    // v9.30：后台任务的热词取它自己的上下文，不取用户已经切过去的新视频元数据
+    var hs = (jobActive && jobActive.state) ? jobActive.state : state;
+    var meta = { title: hs.title, author: hs.up, desc: hs.desc, category: hs.category, tags: hs.tags };
     try { return TranscriptQuality.buildHotwords(meta, SETTINGS.customHotwords || ''); } catch (e) { return []; }
   }
   function aiTranscribe(blob, fileName) {
@@ -3293,9 +3358,9 @@
       S.err = '未配置 AI API Key（⚙ 设置 → 选厂商并填入 Key' + (pk.freeNote ? '；' + pk.freeNote : '') + '）';
       S.loading = false; render(); return;
     }
-    // v9.29：ASR 缓存必须带分P身份（page + cid）。旧键只有 bvid：P2 转完后点 P1/P3 会直接命中 P2 的缓存，
-    // 界面立刻「成功」但正文是 P2 的——这就是「虚假的解析成功、每个 P 内容一模一样」的根因。
-    var ck = 'asr_' + (S.bvid || S.videoId || S.aid || S.title) + '_p' + (S.page || 1) + '_c' + (S.cid || '');
+    // v9.29：ASR 缓存必须带分P身份（page + cid）——只按 bvid 会让 P1/P3 命中 P2 的缓存。
+    // v9.30：键怎么拼统一交给 PartIdentity.asrKey，别在这里再手写一套。
+    var ck = PartIdentity.asrKey(S);
     if (cache[ck]) {
       S.body = cache[ck]; S.lan = 'ASR·缓存';
       S.loading = false; render(); toast('已使用上次转写结果'); return;
@@ -3591,7 +3656,7 @@
       var hadDetached = !!S.detached;
       // v9.27：分P批量解析时地址栏仍是 P1，历史链接要按实际解析的 P 记，并带上分P标题
       var hUrl1 = job.url;
-      if (S.adapter && S.adapter.id === 'bilibili' && S.bvid) hUrl1 = 'https://www.bilibili.com/video/' + S.bvid + (S.page > 1 ? '?p=' + S.page : '');
+      if (S.adapter && S.adapter.id === 'bilibili' && S.bvid) hUrl1 = PartIdentity.biliUrl(S.bvid, S.page);
       pushHistory({
         id: job.id, bvid: S.bvid, url: hUrl1, title: S.title, up: S.up, pageTitle: S.pageTitle,
         lan: S.lan, body: S.body, createdAt: Date.now(),
@@ -4733,45 +4798,50 @@
   }
   async function runOnePart(pg) {
     var pn = Number(pg.page);
-    var bv = state.bvid;
+    // v9.30：锁定这份任务自己的上下文 S。用户在解析中切走分P/视频后，新页面拿的是另一份 state，
+    // 旧任务只认 S（归档到自己那份历史），绝不再去改新页面的 multiP / 正文 / 错误提示。
+    var S = state;
+    var bv = S.bvid;
     if (!bv || !pg.cid) { multiP.err[pn] = '缺少该分P的 cid，无法解析'; return; }
     if (findPartJob(bv, pn)) return;
     multiP.running = pn; multiP.err[pn] = ''; render();
     try {
       // 正在跑别的任务（比如 P1 转写中）：等它收尾，再轮到这个 P；切了视频就作废
       var waited = 0;
-      while (state.loading && waited < 7200000) { await sleep(500); waited += 500; if (state.bvid !== bv) return; }
+      while (S.loading && waited < 7200000) { await sleep(500); waited += 500; if (state.bvid !== bv) return; }
       if (state.bvid !== bv) return;
-      partOverride = { bvid: bv, page: pn };   // 等上一条任务收尾后再接管，避免影响在途请求
+      partOverride = { ctx: S, bvid: bv, page: pn };   // 等上一条任务收尾后再接管，避免影响在途请求
       if (viewingJobId) viewingJobId = 0;
-      state.page = pn; state.pageTitle = pg.part || ''; state.cid = pg.cid; state.duration = Number(pg.duration) || 0;
-      state.subs = []; state.body = null; state.err = ''; state.noSub = false; state.lan = '';
-      state.asrRan = false; state.asr = null; state.searchKw = ''; state.shiftSec = 0; state.rangeFrom = 0;
-      state.audioBlob = null; state.audioBuf = null; state.audioDurSec = 0; state.audioSizeMB = 0; state.audioCh = 0;
+      S.page = pn; S.pageTitle = pg.part || ''; S.cid = pg.cid; S.duration = Number(pg.duration) || 0;
+      S.subs = []; S.body = null; S.err = ''; S.noSub = false; S.lan = '';
+      S.asrRan = false; S.asr = null; S.searchKw = ''; S.shiftSec = 0; S.rangeFrom = 0;
+      S.audioBlob = null; S.audioBuf = null; S.audioDurSec = 0; S.audioSizeMB = 0; S.audioCh = 0;
       render();
-      await getSubtitles();   // 官方字幕（ad.resolve 会按 partOverride 认这个 P 的 cid）
-      if (!state.body && !state.err) {
+      await getSubtitles();   // 官方字幕（ad.resolve 会按 partOverride 认这个 S 的 cid）
+      if (state !== S) return;   // 切走了：官方字幕路径自己会归档，不碰新页面
+      if (!S.body && !S.err) {
         if (currentProvider().supportsAudio && SETTINGS.aiKey) await runAsr();
-        else if (!SETTINGS.aiKey) state.err = '该 P 没有现成字幕；先在 ⚙ 设置填 AI Key 才能转写';
+        else if (!SETTINGS.aiKey) S.err = '该 P 没有现成字幕；先在 ⚙ 设置填 AI Key 才能转写';
       }
-      if (state.body && state.body.length) {
+      if (state !== S) return;   // 切走了：runAsr 的 endJob 已把结果归档到 S 这份历史
+      if (S.body && S.body.length) {
         multiP.err[pn] = '';
         if (!findPartJob(bv, pn)) {
           var hid = newJobId();
-          pushHistory({ id: hid, bvid: bv, url: 'https://www.bilibili.com/video/' + bv + (pn > 1 ? '?p=' + pn : ''),
-            title: state.title, pageTitle: pg.part || state.pageTitle || '', up: state.up, lan: state.lan,
-            body: state.body, createdAt: Date.now(), source: (String(state.lan || '').indexOf('ASR') === 0 ? 'asr' : 'sub'),
-            page: pn, totalPages: state.totalPages });
+          pushHistory({ id: hid, bvid: bv, url: PartIdentity.biliUrl(bv, pn),
+            title: S.title, pageTitle: pg.part || S.pageTitle || '', up: S.up, lan: S.lan,
+            body: S.body, createdAt: Date.now(), source: (String(S.lan || '').indexOf('ASR') === 0 ? 'asr' : 'sub'),
+            page: pn, totalPages: S.totalPages });
         }
-      } else if (state.err) {
-        multiP.err[pn] = state.err;
+      } else if (S.err) {
+        multiP.err[pn] = S.err;
       }
       render();
     } catch (e) {
-      multiP.err[pn] = (e && e.message) || '解析失败';
+      if (state === S) multiP.err[pn] = (e && e.message) || '解析失败';
       log('分P解析失败', e);
     } finally {
-      partOverride = null;
+      if (partOverride && partOverride.ctx === S) partOverride = null;
     }
   }
   async function fuseSelectedParts() {
@@ -4912,9 +4982,9 @@
 
   // ===================== 字幕正文获取（含站点差异） =====================
   async function fetchBody(lan) {
-    var key = (state.cid || state.videoId || state.bvid || state.aid || state.title) + '_' + lan;
-    // v8.1.8 修复：B站多 P 是同一个 bvid，旧 key(bvid_lan) 会让 P1/P2 撞同一个缓存，
-    // 切 P 后「获取字幕」永远命中上一 P 的缓存。改用 cid（B站全站唯一）优先做 key。
+    // v8.1.8 修复：B站多 P 是同一个 bvid，旧 key(bvid_lan) 会让 P1/P2 撞同一个缓存，切 P 后永远命中上一 P。
+    // v9.30：分P身份（视频号 + page + cid）统一由 PartIdentity.subKey 生成。
+    var key = PartIdentity.subKey(state, lan);
     if (cache[key]) { state.body = cache[key]; state.lan = lan; return state.body; }
     var sub = null;
     for (var i = 0; i < state.subs.length; i++) if (state.subs[i].lan === lan) sub = state.subs[i];
@@ -5001,7 +5071,7 @@
         // v9.27：官方字幕也落一份历史——分P列表的逐P复制与融合解析都从这里取
         if (state.body && state.body.length) {
           var hUrl0 = location.href;
-          if (state.adapter && state.adapter.id === 'bilibili' && state.bvid) hUrl0 = 'https://www.bilibili.com/video/' + state.bvid + (state.page > 1 ? '?p=' + state.page : '');
+          if (state.adapter && state.adapter.id === 'bilibili' && state.bvid) hUrl0 = PartIdentity.biliUrl(state.bvid, state.page);
           pushHistory({ id: newJobId(), bvid: state.bvid, url: hUrl0, title: state.title, pageTitle: state.pageTitle,
             up: state.up, lan: state.lan, body: state.body, createdAt: Date.now(), source: 'sub',
             page: state.page, totalPages: state.totalPages });
@@ -5604,7 +5674,7 @@
       '      <div class="bsr-st" id="bsrSearchStatus"></div>' +
       '      <div id="bsrSearchResults"></div>' +
       '    </div>' +
-      '    <div class="bsr-set" id="bsrSetToggle">⚙ 设置（AI 转写 / 翻译）<span style="float:right;font-weight:400;color:#b0b0ba;font-size:11px">v9.29.0</span></div>' +
+      '    <div class="bsr-set" id="bsrSetToggle">⚙ 设置（AI 转写 / 翻译）<span style="float:right;font-weight:400;color:#b0b0ba;font-size:11px">v9.30.0</span></div>' +
       '    <div class="bsr-setbox" id="bsrSetBox">' +
       '      <div class="bsr-set" style="margin-top:0">▍第一步 · 配置 AI（只有「无字幕要转写」或「要翻译」时才需要）</div>' +
       '      <div class="bsr-model-note">视频自带字幕时，不用 Key 也能取。这里是给「没有字幕、要 AI 听音频转文字」准备的。</div>' +
@@ -6634,14 +6704,17 @@
   function resetForNewVideo() {
     // v9.17：正在跑任务时切视频 ≠ 取消。任务转后台继续，结果跑完自动进历史。
     // 只有「没有任务在跑」时才递增世代号，作废页面上残留的请求。
-    if (jobActive && jobActive.state) {
+    var keepJob = !!(jobActive && jobActive.state);
+    if (keepJob) {
       jobActive.state.detached = true;
       log('切视频：解析任务转入后台，继续执行');
+      // v9.30：给新页面另起一份 state；旧任务手里的那份一个字都不动（之前共用一份被清空 → 旧任务崩在 null.set）
+      state = makeState(); pageState = state;
     } else {
       asrGen++;   // 使旧 ASR/翻译任务全部进入 stale：SPA 切视频后旧结果一律丢弃，不污染新视频
       if (state.asr) state.asr.cancel = true;
+      cleanupAudio(state);
     }
-    cleanupAudio(state);
     search.direct = null;   // v9.18：换视频后清掉上一张 BV 直取卡片，避免误点
     state.adapter = null; state.cid = null; state.videoId = '';
     state.subs = []; state.body = null; state.lan = ''; state.err = ''; state.noSub = false; state.loading = false; state.asr = null; state.asrRan = false;

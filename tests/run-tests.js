@@ -525,9 +525,9 @@ test('分段解码的批次上限常量合理（控制内存与调用次数）',
 });
 
 console.log('== 多 P 视频切 P 字幕刷新（v8.1.8 回归）==');
-test('fetchBody 缓存 key 以 cid 优先（多 P 不串台）', () => {
+test('fetchBody 缓存 key 统一走 PartIdentity.subKey（多 P 不串台）', () => {
   const fn = extractFunc('fetchBody');
-  assert.ok(/var\s+key\s*=\s*\(state\.cid\s*\|\|/.test(fn), '缓存 key 应以 state.cid 优先，实际：' + fn.split('\n')[0]);
+  assert.ok(/var\s+key\s*=\s*PartIdentity\.subKey\(state, lan\);/.test(fn), '缓存 key 应走 PartIdentity.subKey，实际：' + fn.split('\n')[0]);
 });
 test('getSubtitles 捕获世代号 myGen', () => {
   const fn = extractFunc('getSubtitles');

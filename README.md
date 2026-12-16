@@ -16,7 +16,7 @@
 </p>
 
 [![CI](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml/badge.svg)](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml)
-[![version](https://img.shields.io/badge/version-9.27.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
+[![version](https://img.shields.io/badge/version-9.28.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
 [![license](https://img.shields.io/badge/license-MIT-4ecca3)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-86%2F86-3a8ee6)](tests/run-tests.js)
 [![userscript](https://img.shields.io/badge/Tampermonkey-Edge%20%7C%20Chrome%20%7C%20Firefox-7C5CBF)](https://www.tampermonkey.net/)
@@ -246,7 +246,7 @@ https://cdn.jsdelivr.net/gh/huanweide/bili-subtitle-universal@main/bili-subtitle
 ```bash
 node --check bili-subtitle.user.js   # 语法
 node tests/run-tests.js              # 86 项单元测试
-node tests/test-asr.js               # 14 条并发流水线用例
+node tests/test-asr.js               # 17 条并发流水线用例
 node tests/test-claims.js            # README 承诺 → 源码证据矩阵
 node tests/test-audio-acquire.js     # 回归：拿到音频地址必须真的下载/转写（5 条）
 node tests/test-parts.js             # 分P多选与融合纯逻辑（6 条）
@@ -255,11 +255,11 @@ node tests/check-docs.js             # 版本号 / 测试数不得漂移
 
 ```text
 结果：86 通过，0 失败
-PASS 14/14（并发流水线）
+PASS 17/17（并发流水线）
 PASS 100 条（全部通过）
 PASS 5/5（音频获取回归）
 PASS 6/6（分P多选融合）
-结果：全部一致（版本 9.27.0 · 用例 86）
+结果：全部一致（版本 9.28.0 · 用例 86）
 ```
 
 ---
@@ -429,6 +429,7 @@ myvendor: {
 - ✅ v9.11 时间轴校正 · v9.12 往返一致性 · v9.14 AI 厂商可切换 · v9.17 默认关闭自动转写
 - ✅ v9.18 结果留存 + BV 直取 · v9.19 导出区降噪 · v9.20 BV 远程直取（不跳页）· v9.21 多 P 逐 P 提取
 - ✅ v9.26 修复转写空结果 · v9.27 主面板分P列表 + 勾选融合 + SPA 切 P 即时响应
+- ✅ v9.28 空结果真实原因上抛 + 坏断点自愈
 - ⬜ **下一步**：真实站点字幕语料回归集（fixtures）
 - ⬜ YouTube 音频解流签名（解开后无字幕也能转写）
 - ⬜ 更多站点：西瓜 / 腾讯视频 / 微博视频 / Vimeo

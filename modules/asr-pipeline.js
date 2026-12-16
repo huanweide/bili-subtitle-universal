@@ -226,6 +226,48 @@ function createAsrPipelineModule() {
     return c;
   }
 
+
+  // ---------------- 空结果诊断 / 断点保护（v9.28） ----------------
+
+  /**
+   * 断点是否已经不可信：全部批次都标成完成却一句字幕都没有。
+   * 这通常是旧版把「解码失败」当成成功批写进断点造成的——继续复用会直接跳过所有批次，
+   * 立刻得到「转写结果为空」且每次重试都一样。必须丢弃它从头来。
+   */
+  function shouldIgnoreResume(resume, totalBatches) {
+    if (!resume) return false;
+    var total = Number(totalBatches) || 0;
+    var done = Number(resume.doneCount) || 0;
+    var segs = resume.segs || [];
+    return total > 0 && done >= total && (!segs || !segs.length);
+  }
+
+  /** 批结果的分类：error 抛错 / failed 解码失败 / silent 静音跳过 / ok 有结果 / empty 空结果 */
+  function batchStatus(res, err) {
+    if (err) return 'error';
+    if (!res) return 'empty';
+    if (res.failed) return 'failed';
+    if (res.silent) return 'silent';
+    return 'ok';
+  }
+
+  /** 把「转写结果为空」翻译成带原因和计数的可读消息（不再让用户猜） */
+  function emptyResultMessage(diag) {
+    var d = diag || {};
+    var bits = [];
+    if (d.segTotal) {
+      bits.push('分段 ' + d.segTotal + ' 批：失败 ' + (d.segFailed || 0) + '，静音跳过 ' + (d.segSilent || 0)
+        + (d.segErr ? '（' + d.segErr + '）' : ''));
+    }
+    if (d.chunkTotal) {
+      bits.push('分片 ' + d.chunkTotal + ' 片：失败 ' + (d.chunkFailed || 0) + '，静音跳过 ' + (d.chunkSilent || 0)
+        + (d.chunkErr ? '（' + d.chunkErr + '）' : ''));
+    }
+    if (d.rec) bits.push('播放录制：没有识别出文字（接口返回空文本，或录制期间没有声音）');
+    if (!bits.length) bits.push('接口对所有批次都返回了空文本（可能是纯静音/纯音乐，或音频解码失败）');
+    return '转写结果为空：' + bits.join('；') + '。可在控制台看 [全网字幕] 日志';
+  }
+
   return {
     mapOrdered: mapOrdered,
     retryDelay: retryDelay,
@@ -233,6 +275,9 @@ function createAsrPipelineModule() {
     adaptConcurrency: adaptConcurrency,
     isSilent: isSilent,
     planConcurrency: planConcurrency,
+    shouldIgnoreResume: shouldIgnoreResume,
+    batchStatus: batchStatus,
+    emptyResultMessage: emptyResultMessage,
     BASE_DELAY: BASE_DELAY,
     MAX_DELAY: MAX_DELAY,
     DEFAULT_OPTS: DEFAULT_OPTS

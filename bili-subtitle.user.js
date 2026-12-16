@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         全网视频字幕提取 · AI 转写版
 // @namespace    https://github.com/huanweide/bili-subtitle
-// @version      9.27.0
+// @version      9.28.0
 // @description  在任意网页视频上悬浮按钮，一键提取字幕：B站官方字幕（WBI 签名）、YouTube 字幕、任意站点的 WebVTT 字幕；无字幕时自动 AI 语音转写（可切厂商：硅基流动 SenseVoice / OpenAI / DeepSeek / OpenRouter / 自定义 OpenAI 兼容端点，Key 与模型均可在设置里改）；解析结果留存：切换视频不再中断正在跑的转写，完成后自动归档最近 5 个视频，可逐条查看与复制；搜索页贴 BV 号/链接可「远程直取」字幕（不跳页），多 P 合集会列出每个分 P，点哪个取哪个。
 // @author       ReTri
 // @icon         https://www.bilibili.com/favicon.ico
@@ -1152,6 +1152,48 @@
       return c;
     }
   
+  
+    // ---------------- 空结果诊断 / 断点保护（v9.28） ----------------
+  
+    /**
+     * 断点是否已经不可信：全部批次都标成完成却一句字幕都没有。
+     * 这通常是旧版把「解码失败」当成成功批写进断点造成的——继续复用会直接跳过所有批次，
+     * 立刻得到「转写结果为空」且每次重试都一样。必须丢弃它从头来。
+     */
+    function shouldIgnoreResume(resume, totalBatches) {
+      if (!resume) return false;
+      var total = Number(totalBatches) || 0;
+      var done = Number(resume.doneCount) || 0;
+      var segs = resume.segs || [];
+      return total > 0 && done >= total && (!segs || !segs.length);
+    }
+  
+    /** 批结果的分类：error 抛错 / failed 解码失败 / silent 静音跳过 / ok 有结果 / empty 空结果 */
+    function batchStatus(res, err) {
+      if (err) return 'error';
+      if (!res) return 'empty';
+      if (res.failed) return 'failed';
+      if (res.silent) return 'silent';
+      return 'ok';
+    }
+  
+    /** 把「转写结果为空」翻译成带原因和计数的可读消息（不再让用户猜） */
+    function emptyResultMessage(diag) {
+      var d = diag || {};
+      var bits = [];
+      if (d.segTotal) {
+        bits.push('分段 ' + d.segTotal + ' 批：失败 ' + (d.segFailed || 0) + '，静音跳过 ' + (d.segSilent || 0)
+          + (d.segErr ? '（' + d.segErr + '）' : ''));
+      }
+      if (d.chunkTotal) {
+        bits.push('分片 ' + d.chunkTotal + ' 片：失败 ' + (d.chunkFailed || 0) + '，静音跳过 ' + (d.chunkSilent || 0)
+          + (d.chunkErr ? '（' + d.chunkErr + '）' : ''));
+      }
+      if (d.rec) bits.push('播放录制：没有识别出文字（接口返回空文本，或录制期间没有声音）');
+      if (!bits.length) bits.push('接口对所有批次都返回了空文本（可能是纯静音/纯音乐，或音频解码失败）');
+      return '转写结果为空：' + bits.join('；') + '。可在控制台看 [全网字幕] 日志';
+    }
+  
     return {
       mapOrdered: mapOrdered,
       retryDelay: retryDelay,
@@ -1159,6 +1201,9 @@
       adaptConcurrency: adaptConcurrency,
       isSilent: isSilent,
       planConcurrency: planConcurrency,
+      shouldIgnoreResume: shouldIgnoreResume,
+      batchStatus: batchStatus,
+      emptyResultMessage: emptyResultMessage,
       BASE_DELAY: BASE_DELAY,
       MAX_DELAY: MAX_DELAY,
       DEFAULT_OPTS: DEFAULT_OPTS
@@ -3200,6 +3245,7 @@
     S.asr.eta = Math.round((elapsed / done) * Math.max(0, S.asr.total - done));
   }
   var asrGen = 0;   // 世代号：SPA 切视频 +1，旧 ASR 任务据此判定过期（stale），不再污染新视频
+  var asrRunDiag = null;   // v9.28：本轮转写的失败诊断（空结果时把真实原因带给用户）
   var asrEstTs = false;   // 本轮转写里是否有「接口只给纯文本、没给时间戳」的情况（时间轴是估算的，要告诉用户）
   function asrStop(S, myGen) { return myGen !== asrGen || !!(S.asr && S.asr.cancel); }
   function finishAsr(S) { S.asr = null; S.loading = false; cleanupAudio(S); render(); }
@@ -3238,6 +3284,7 @@
       S.loading = false; render(); toast('已使用上次转写结果'); return;
     }
     S.loading = true; S.err = ''; asrEstTs = false;
+    asrRunDiag = { segTotal: 0, segFailed: 0, segErr: '', segSilent: 0, chunkTotal: 0, chunkFailed: 0, chunkErr: '', chunkSilent: 0, rec: 0 };
     S.asr = { phase: '获取音频流', done: 0, total: 0, cancel: false, progress: null, chunks: [], eta: 0, t0: Date.now() };
     render();
     try {
@@ -3352,6 +3399,7 @@
           }
         }
         if (useRec) {
+          if (asrRunDiag) asrRunDiag.rec = 1;
           // 播放录制兜底：隐藏 audio 倍速播放 + captureStream 实时重采样，内存恒定，3 小时也能转
           var recBody = await recorderAsr(S, blob);
           body = recBody || [];
@@ -3369,6 +3417,7 @@
         // 旧版只把「渲染下一片」和「转写这一片」叠在一起，转写仍是逐片排队；
         // 现在渲染预取 2 片、转写并发 asrConc 路，提交仍按片号顺序。
         resetAsrRuntime(chunks);
+        if (asrRunDiag) { asrRunDiag.chunkTotal = chunks; asrRunDiag.chunkFailed = 0; asrRunDiag.chunkErr = ''; asrRunDiag.chunkSilent = 0; }
         S.asr.conc = asrConc;
         var renderCache = {};
         function renderAt(ci) {
@@ -3391,7 +3440,10 @@
           for (var k2 = 1; k2 <= 2; k2++) { if (i2 + k2 < chunks) renderAt(i2 + k2); }
           var rendered = await renderAt(i2);
           if (asrStop(S, myGen)) throw new Error('__bsr_stopped__');
-          if (!rendered) return { failed: true };
+          if (!rendered) {
+            if (asrRunDiag) { asrRunDiag.chunkFailed++; if (!asrRunDiag.chunkErr) asrRunDiag.chunkErr = '音频渲染返回空'; }
+            return { failed: true };
+          }
           // 静音片跳过：省一次请求，也避免模型在静音上编台词
           if (SETTINGS.asrSkipSilence) {
             try {
@@ -3429,6 +3481,7 @@
             if (err) {
               var msg = String(err && err.message || err);
               if (msg === '__bsr_stopped__') return;
+              if (asrRunDiag) { asrRunDiag.chunkFailed++; if (!asrRunDiag.chunkErr) asrRunDiag.chunkErr = msg; }
               markChunk(S, i2, 'fail');
               S.asr.done = i2 + 1; updateEta(S, i2 + 1); render();
               // 熔断：连续 3 片都是「重试也没用」的错（401 / 模型名错 / 余额不足），
@@ -3440,7 +3493,8 @@
               return;
             }
             failStreak = 0;
-            if (res && res.silent) asrSkipped++;
+            if (res && res.failed) { markChunk(S, i2, 'fail'); S.asr.done = i2 + 1; render(); return; }
+            if (res && res.silent) { asrSkipped++; if (asrRunDiag) asrRunDiag.chunkSilent++; }
             if (res && res.segs && res.segs.length) body = body.concat(res.segs);
             markChunk(S, i2, 'done');
             S.asr.preview = body.slice(-40);   // 实时字幕流：边转边长
@@ -3450,6 +3504,14 @@
         });
         // 熔断后把最后那个真实错误抛出去（而不是静默返回半份稿子）
         if (fatalErr) throw fatalErr;
+        // v9.28：所有分片都失败却没人抛错 → 这里把真实原因抛出来，而不是落到「转写结果为空」
+        if (!body.length && asrRunDiag && asrRunDiag.chunkFailed > 0) {
+          throw new Error('分片转写没有产出：' + asrRunDiag.chunkFailed + '/' + chunks + ' 片失败（' + (asrRunDiag.chunkErr || '未知错误') + '）');
+        }
+        if (body.length && asrRunDiag && asrRunDiag.chunkFailed > 0) {
+          body.incomplete = true;
+          log('分片转写有 ' + asrRunDiag.chunkFailed + ' 片失败，字幕可能不完整');
+        }
         renderCache = {};
         }
       }
@@ -3467,7 +3529,7 @@
         if (myGen === asrGen) { finishAsr(S); toast(body.length ? ('已取消（保留已转写 ' + body.length + ' 句）') : '已取消'); }
         return;
       }
-      if (!body.length) throw new Error('转写结果为空');
+      if (!body.length) throw new Error(AsrPipeline.emptyResultMessage(asrRunDiag));
       S.asr.stage = 'merge';
       S.asr.phase = '合并时间轴并排序';
       render();
@@ -3693,6 +3755,14 @@
     } catch (eR) { resume = null; }
     var doneCount = resume ? Math.min(resume.doneCount, batches.length) : 0;
     var segsAll = resume ? resume.segs : [];
+    // v9.28：旧版把解码失败批当成已完成写进断点，会留下「全部已完成但零句子」的坏断点。
+    // 继续复用它只会立刻返回空结果（每次重试都一样），必须丢弃重跑。
+    if (resume && AsrPipeline.shouldIgnoreResume(resume, batches.length)) {
+      log('发现坏断点（全部标完成但零句字幕），已忽略并从头重跑');
+      try { SegResume.clearResume(GM_setValue); } catch (eBad) {}
+      resume = null; doneCount = 0; segsAll = [];
+    }
+    if (asrRunDiag) { asrRunDiag.segTotal = batches.length; asrRunDiag.segFailed = 0; asrRunDiag.segErr = ''; asrRunDiag.segSilent = 0; }
     if (doneCount > 0) {
       log('断点续传：跳过已完成的 ' + doneCount + '/' + batches.length + ' 批，从第 ' + (doneCount + 1) + ' 批继续（想全部重来可点「↺ 重新开始」）');
     }
@@ -3761,7 +3831,7 @@
         var raws = await fetchBatch(b.items);
         if (asrStop(S, myGen)) throw new Error(STOP_ERR);
         // 逐片解码（每片 = 说明书 + 该片数据）
-        var decoded = [];
+        var decoded = [], firstDecErr = '';
         for (var di = 0; di < raws.length; di++) {
           if (asrStop(S, myGen)) throw new Error(STOP_ERR);
           if (!raws[di]) continue;
@@ -3769,10 +3839,11 @@
             var blob = new Blob([initBuf, raws[di]], { type: 'audio/mp4' });
             decoded.push(await decodeAudio(blob));
           } catch (eSeg) {
+            if (!firstDecErr) firstDecErr = String((eSeg && eSeg.message) || eSeg || '音频解码失败');
             log('第 ' + bi + ' 批第 ' + di + ' 片解码失败', eSeg);
           }
         }
-        if (!decoded.length) return { failed: true };
+        if (!decoded.length) return { failed: true, reason: firstDecErr || '音频分片解码失败' };
         var mono = toMono(decoded);
         // 纯静音 / 纯音乐：直接当「这段没人说话」，省一次请求，也避免模型在静音上编台词
         if (SETTINGS.asrSkipSilence && AsrPipeline.isSilent(mono)) return { silent: true };
@@ -3786,6 +3857,7 @@
     var queue = [];
     for (var qi = doneCount; qi < batches.length; qi++) queue.push(qi);
     var resumeSafe = true;   // 出现过失败批之后，断点不再往前推（否则会留下永久缺口）
+    var segFatal = null, segFailStreak = 0;   // v9.28：分段路也有熔断，别拿错 Key/错模型把上百批全打一遍
 
     await AsrPipeline.mapOrdered(queue, function () { return asrConc; }, async function (bi) {
       // 预取：转写这一批的时候，让后面两批先下载解码
@@ -3804,7 +3876,7 @@
       segs.forEach(function (x) { x.from += b.startSec; x.to += b.startSec; });   // 批起点是 sidx 给的精确时间
       return { segs: segs };
     }, {
-      isStopped: function () { return asrStop(S, myGen); },
+      isStopped: function () { return asrStop(S, myGen) || !!segFatal; },
       onStart: function (pos) {
         var bi = queue[pos];
         markChunk(S, bi, 'working');
@@ -3816,9 +3888,16 @@
       onSettle: function (pos, res, err) {
         var bi = queue[pos];
         delete prepCache[bi];
-        if (err) {
+        var kind = AsrPipeline.batchStatus(res, err);
+        if (kind === 'error') {
           var msg = String(err && err.message || err);
           if (msg === STOP_ERR) return;      // 取消：已完成的照常提交，正在跑的静默收尾
+          if (asrRunDiag) { asrRunDiag.segFailed++; if (!asrRunDiag.segErr) asrRunDiag.segErr = msg; }
+          // 连续 3 批是同一种「重试也没用」的错（401/模型名错/余额不足）→ 立刻熔断，不再打剩下几十上百批
+          if (!AsrPipeline.isRetryable(msg)) {
+            segFailStreak++;
+            if (segFailStreak >= 3 && !segFatal) segFatal = err;
+          } else segFailStreak = 0;
           if (S.asr.chunks[bi]) S.asr.chunks[bi].state = 'fail';
           S.asr.done = bi + 1;
           resumeSafe = false;
@@ -3828,8 +3907,20 @@
           render();
           return;
         }
-        if (res && res.silent) asrSkipped++;
-        if (res && res.segs && res.segs.length) segsAll = segsAll.concat(res.segs);
+        if (kind === 'failed') {
+          // v9.28：解码失败绝不能再按「空批也算已完成」写进断点——旧版会留下全完成零句子的坏断点，
+          // 之后每次重试直接跳过全部批次，永远得到「转写结果为空」。
+          if (asrRunDiag) { asrRunDiag.segFailed++; if (!asrRunDiag.segErr) asrRunDiag.segErr = (res && res.reason) || '音频分片解码失败'; }
+          if (S.asr.chunks[bi]) S.asr.chunks[bi].state = 'fail';
+          S.asr.done = bi + 1;
+          resumeSafe = false;
+          try { SegResume.saveResume(GM_setValue, Date.now(), S.bvid || '', S.cid, url, bi, segsAll); } catch (eW) {}
+          log('第 ' + (bi + 1) + ' 批音频分片解码失败，已跳过；断点停在这一批之前，下次会重跑');
+          render();
+          return;
+        }
+        if (kind === 'silent') { asrSkipped++; if (asrRunDiag) asrRunDiag.segSilent++; }
+        else if (res && res.segs && res.segs.length) segsAll = segsAll.concat(res.segs);
         if (S.asr.chunks[bi]) S.asr.chunks[bi].state = 'done';
         S.asr.done = bi + 1;
         S.asr.skipped = asrSkipped;
@@ -3853,6 +3944,16 @@
       }
     });
 
+    if (segFatal) throw segFatal;   // 熔断：把真实错误交给上层（而不是继续跑完整轮再报空）
+    // v9.28：全部失败时把真实原因抛给上层（上层会记录并走下一层兜底），不再默默返回空数组
+    if (!segsAll.length && asrRunDiag && asrRunDiag.segFailed > 0) {
+      throw new Error('分段转写没有产出：' + asrRunDiag.segFailed + '/' + batches.length + ' 批失败'
+        + (asrRunDiag.segErr ? '（' + asrRunDiag.segErr + '）' : '') + '，已回落到整段解码 / 播放录制');
+    }
+    if (segsAll.length && asrRunDiag && asrRunDiag.segFailed > 0) {
+      segsAll.incomplete = true;   // 有批次失败仍出稿：必须如实标记「字幕可能不完整」
+      log('分段转写有 ' + asrRunDiag.segFailed + ' 批失败，字幕可能不完整');
+    }
     if (asrSkipped) log('本轮跳过 ' + asrSkipped + ' 个静音批次（没有语音内容，不算漏转）');
     if (asrRetries) log('本轮发生 ' + asrRetries + ' 次网络重试（已全部补齐）');
     prepCache = {};
@@ -5486,7 +5587,7 @@
       '      <div class="bsr-st" id="bsrSearchStatus"></div>' +
       '      <div id="bsrSearchResults"></div>' +
       '    </div>' +
-      '    <div class="bsr-set" id="bsrSetToggle">⚙ 设置（AI 转写 / 翻译）<span style="float:right;font-weight:400;color:#b0b0ba;font-size:11px">v9.27.0</span></div>' +
+      '    <div class="bsr-set" id="bsrSetToggle">⚙ 设置（AI 转写 / 翻译）<span style="float:right;font-weight:400;color:#b0b0ba;font-size:11px">v9.28.0</span></div>' +
       '    <div class="bsr-setbox" id="bsrSetBox">' +
       '      <div class="bsr-set" style="margin-top:0">▍第一步 · 配置 AI（只有「无字幕要转写」或「要翻译」时才需要）</div>' +
       '      <div class="bsr-model-note">视频自带字幕时，不用 Key 也能取。这里是给「没有字幕、要 AI 听音频转文字」准备的。</div>' +

@@ -207,6 +207,34 @@ async function main() {
     ok(startsAfterDrop >= 5, '降档后仍要继续领任务，实测 ' + startsAfterDrop);
   });
 
+
+  // ---------- v9.28 空结果诊断与失败批分类 ----------
+
+  await test('A15 断点被污染（doneCount=全部但没有任何句子）时不能直接复用', async function () {
+    ok(ASR.shouldIgnoreResume({ doneCount: 5, segs: [] }, 5) === true, '全部完成却零句子=坏断点，应忽略重跑');
+    ok(ASR.shouldIgnoreResume({ doneCount: 5, segs: [{ from: 0, to: 1, content: '有' }] }, 5) === false, '有内容的完整断点要保留');
+    ok(ASR.shouldIgnoreResume({ doneCount: 2, segs: [] }, 5) === false, '只完成一部分的空断点也可能是全静音前半段，不该丢');
+    ok(ASR.shouldIgnoreResume(null, 5) === false, '没有断点返回 false');
+  });
+
+  await test('A16 空结果报错必须带出真实原因与失败计数', async function () {
+    var m = ASR.emptyResultMessage({ segTotal: 135, segFailed: 135, segErr: 'HTTP 503', segSilent: 0, chunkTotal: 0, chunkFailed: 0, chunkErr: '', chunkSilent: 0 });
+    ok(m.indexOf('135/135') >= 0 || (m.indexOf('135') >= 0 && m.indexOf('失败 135') >= 0), '分段失败计数要出现：' + m);
+    ok(m.indexOf('HTTP 503') >= 0, '真实原因要出现：' + m);
+    var m2 = ASR.emptyResultMessage({ segTotal: 0, segFailed: 0, segErr: '', segSilent: 0, chunkTotal: 4, chunkFailed: 0, chunkErr: '', chunkSilent: 4 });
+    ok(/静音/.test(m2) && /4/.test(m2), '全静音要说清是静音跳过：' + m2);
+    var m3 = ASR.emptyResultMessage(null);
+    ok(/转写结果为空/.test(m3) && /空文本|静音/.test(m3), '没有诊断时也要说人话：' + m3);
+  });
+
+  await test('A17 失败批不能被当成成功批（否则断点被写成已完成、下次直接跳过）', async function () {
+    eq(ASR.batchStatus({ failed: true }, null), 'failed');
+    eq(ASR.batchStatus({ silent: true }, null), 'silent');
+    eq(ASR.batchStatus({ segs: [{ content: 'x' }] }, null), 'ok');
+    eq(ASR.batchStatus(null, new Error('HTTP 500')), 'error');
+    eq(ASR.batchStatus(null, null), 'empty');
+  });
+
   console.log('----------------------------------------');
   console.log('PASS ' + passed + '/' + (passed + failed));
   if (failed > 0) { console.log('FAILED ' + failed + ' 条，以上 [FAIL] 行即详情'); process.exit(1); }

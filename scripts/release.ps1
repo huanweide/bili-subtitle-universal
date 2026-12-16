@@ -22,6 +22,9 @@ node tests/check-docs.js
 if ($LASTEXITCODE -ne 0) { throw "文档不一致（版本号/用例数），已中止" }
 node tests/test-claims.js
 if ($LASTEXITCODE -ne 0) { throw "宣传断言不一致，已中止" }
+# v9.26：音频获取回归进发布链（有音频地址却跳过下载 → 转写结果为空）
+node tests/test-audio-acquire.js
+if ($LASTEXITCODE -ne 0) { throw "音频获取回归失败，已中止" }
 
 Write-Host "[3/5] 提交" -ForegroundColor Cyan
 $dirty = git status --porcelain

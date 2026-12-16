@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         全网视频字幕提取 · AI 转写版
 // @namespace    https://github.com/huanweide/bili-subtitle
-// @version      9.25.0
+// @version      9.26.0
 // @description  在任意网页视频上悬浮按钮，一键提取字幕：B站官方字幕（WBI 签名）、YouTube 字幕、任意站点的 WebVTT 字幕；无字幕时自动 AI 语音转写（可切厂商：硅基流动 SenseVoice / OpenAI / DeepSeek / OpenRouter / 自定义 OpenAI 兼容端点，Key 与模型均可在设置里改）；解析结果留存：切换视频不再中断正在跑的转写，完成后自动归档最近 5 个视频，可逐条查看与复制；搜索页贴 BV 号/链接可「远程直取」字幕（不跳页），多 P 合集会列出每个分 P，点哪个取哪个。
 // @author       ReTri
 // @icon         https://www.bilibili.com/favicon.ico
@@ -3186,7 +3186,10 @@
         throw new Error(hint);
       }
 
-      if (blob) {
+      // v9.26 回归修复：这里必须按「有没有音频地址」进入下载块。
+      // v9.25 写成 if (blob) 时 blob 刚初始化为 null，永远进不来——
+      // 整条下载/解码/转写链路被跳过，最终只报「转写结果为空」。
+      if (audioUrl) {
       if (asrStop(S, myGen)) { if (myGen === asrGen) finishAsr(S); return; }
       S.asr.phase = '下载音频'; S.asr.progress = 0; S.asr.stage = 'download'; render();
       blob = S.audioBlob || await downloadAudio(S, audioUrl);

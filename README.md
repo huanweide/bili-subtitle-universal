@@ -16,7 +16,7 @@
 </p>
 
 [![CI](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml/badge.svg)](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml)
-[![version](https://img.shields.io/badge/version-9.25.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
+[![version](https://img.shields.io/badge/version-9.26.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
 [![license](https://img.shields.io/badge/license-MIT-4ecca3)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-86%2F86-3a8ee6)](tests/run-tests.js)
 [![userscript](https://img.shields.io/badge/Tampermonkey-Edge%20%7C%20Chrome%20%7C%20Firefox-7C5CBF)](https://www.tampermonkey.net/)
@@ -247,14 +247,16 @@ node --check bili-subtitle.user.js   # 语法
 node tests/run-tests.js              # 86 项单元测试
 node tests/test-asr.js               # 14 条并发流水线用例
 node tests/test-claims.js            # README 承诺 → 源码证据矩阵
+node tests/test-audio-acquire.js     # 回归：拿到音频地址必须真的下载/转写（5 条）
 node tests/check-docs.js             # 版本号 / 测试数不得漂移
 ```
 
 ```text
 结果：86 通过，0 失败
 PASS 14/14（并发流水线）
-PASS 96 条（全部通过）
-结果：全部一致（版本 9.25.0 · 用例 86）
+PASS 100 条（全部通过）
+PASS 5/5（音频获取回归）
+结果：全部一致（版本 9.26.0 · 用例 86）
 ```
 
 ---
@@ -272,6 +274,7 @@ PASS 96 条（全部通过）
 | `node tests/test-sub.js` | 字幕内检索 / VTT·MD 导出 / 快捷键 / 点击跳转 / AI 提示词 / 时间轴校正 |
 | `node tests/test-asr.js` | 并发流水线：保序提交 / 并发上限 / 取消语义 / 退避重试 / 限流降档 / 静音判定 |
 | `node tests/test-claims.js` | 全功能验证矩阵：README 每条承诺都要能在源码里指到证据 |
+| `node tests/test-audio-acquire.js` | 音频获取回归：拿到音频地址必须真下载 / 转写，元素录制路径不回归 |
 | `node tests/test-roundtrip.js` | 导出 → 再解析往返一致（SRT / VTT 写出来再读回来逐条相同） |
 | `node tests/check-docs.js` | 文档一致性门禁：版本号 / 测试数漂移即红 |
 | `node build.js` | 把 `modules/*.js` 同步进 `bili-subtitle.user.js` 的 build:modules 区 |
@@ -431,7 +434,7 @@ myvendor: {
 
 ## 发布与 GitHub 同步
 
-代码同步就是 git：每次发布执行 `scripts/release.ps1`，它会依次跑语法检查、86 项单测、文档一致性、89 条宣传断言，全部通过后才 `git commit` + `git push` 到 `ghssh`（GitHub 仓库 `huanweide/bili-subtitle-universal` 的 `main`）。
+代码同步就是 git：每次发布执行 `scripts/release.ps1`，它会依次跑语法检查、86 项单测、文档一致性、100 条宣传断言与音频获取回归，全部通过后才 `git commit` + `git push` 到 `ghssh`（GitHub 仓库 `huanweide/bili-subtitle-universal` 的 `main`）。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Message "feat: 本次改动"

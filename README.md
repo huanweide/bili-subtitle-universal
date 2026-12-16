@@ -16,7 +16,7 @@
 </p>
 
 [![CI](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml/badge.svg)](https://github.com/huanweide/bili-subtitle-universal/actions/workflows/test.yml)
-[![version](https://img.shields.io/badge/version-9.26.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
+[![version](https://img.shields.io/badge/version-9.27.0-FB7299)](https://github.com/huanweide/bili-subtitle-universal)
 [![license](https://img.shields.io/badge/license-MIT-4ecca3)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-86%2F86-3a8ee6)](tests/run-tests.js)
 [![userscript](https://img.shields.io/badge/Tampermonkey-Edge%20%7C%20Chrome%20%7C%20Firefox-7C5CBF)](https://www.tampermonkey.net/)
@@ -187,6 +187,7 @@ User: 打开一个嵌了 player.bilibili.com/player.html 的网页
 ## 特性 / Features
 
 - **解析结果留存 (JobArchive)** — 转写任务与页面解耦：切到别的视频不会中断，跑完自动归档最近 5 个视频（多 P 合集的所有 P 一起保留），可逐条查看与单条复制；手动「中断」才真正停止
+- **分P面板与融合 (PartBatch)** — 解析 P1 时主面板即列出全部 P（限高滚动，不铺满）；点行逐个解析/复制，勾选多个（如 5 个）后「融合解析」按 P 号升序拼成一份连续稿并存入历史；SPA 切 P 即时响应，无需刷新。见 `modules/part-batch.js`
 - **认领表引擎 (SiteMatch)** — 站点与页面形态的识别集中成一张可测试的表，不再散在正则里；没有播放器的页面一律不认领——认领了却取不到字幕，比不认领更伤信任。见 `modules/site-match.js`
 - **四层转写防线 (fallback ladder)** — 分段解码（首选，不播放、内存恒定）→ 整段直传（≤40MB）→ 解码切片（16kHz）→ 静音播放录制（兜底）；前一路不通自动走下一路，一条路堵不死
 - **并发流水线 (AsrPipeline)** — 准备（下载 + 解码 + 转 WAV）与转写各成一个池，转写 3 路并发、按批号保序提交；429 现场降档，网络抖动指数退避重试，静音批次跳过识别。批次切法不变，所以**识别内容与串行逐字节相同**，省的是等待不是精度。见 `modules/asr-pipeline.js`
@@ -248,6 +249,7 @@ node tests/run-tests.js              # 86 项单元测试
 node tests/test-asr.js               # 14 条并发流水线用例
 node tests/test-claims.js            # README 承诺 → 源码证据矩阵
 node tests/test-audio-acquire.js     # 回归：拿到音频地址必须真的下载/转写（5 条）
+node tests/test-parts.js             # 分P多选与融合纯逻辑（6 条）
 node tests/check-docs.js             # 版本号 / 测试数不得漂移
 ```
 
@@ -256,7 +258,8 @@ node tests/check-docs.js             # 版本号 / 测试数不得漂移
 PASS 14/14（并发流水线）
 PASS 100 条（全部通过）
 PASS 5/5（音频获取回归）
-结果：全部一致（版本 9.26.0 · 用例 86）
+PASS 6/6（分P多选融合）
+结果：全部一致（版本 9.27.0 · 用例 86）
 ```
 
 ---
@@ -275,6 +278,8 @@ PASS 5/5（音频获取回归）
 | `node tests/test-asr.js` | 并发流水线：保序提交 / 并发上限 / 取消语义 / 退避重试 / 限流降档 / 静音判定 |
 | `node tests/test-claims.js` | 全功能验证矩阵：README 每条承诺都要能在源码里指到证据 |
 | `node tests/test-audio-acquire.js` | 音频获取回归：拿到音频地址必须真下载 / 转写，元素录制路径不回归 |
+| `node tests/test-parts.js` | 分P勾选 / 按 P 号排序 / 融合拼接纯逻辑 |
+| `node scripts/verify/multip-smoke.js` | jsdom 端到端冒烟：分P列表、勾选融合、SPA 切 P 点击获取字幕（依赖本机 jsdom） |
 | `node tests/test-roundtrip.js` | 导出 → 再解析往返一致（SRT / VTT 写出来再读回来逐条相同） |
 | `node tests/check-docs.js` | 文档一致性门禁：版本号 / 测试数漂移即红 |
 | `node build.js` | 把 `modules/*.js` 同步进 `bili-subtitle.user.js` 的 build:modules 区 |
@@ -423,6 +428,7 @@ myvendor: {
 - ✅ v9.8 认领表 · v9.9 字幕内检索 + VTT/MD · v9.10 点击跳转 + AI 总结提示词
 - ✅ v9.11 时间轴校正 · v9.12 往返一致性 · v9.14 AI 厂商可切换 · v9.17 默认关闭自动转写
 - ✅ v9.18 结果留存 + BV 直取 · v9.19 导出区降噪 · v9.20 BV 远程直取（不跳页）· v9.21 多 P 逐 P 提取
+- ✅ v9.26 修复转写空结果 · v9.27 主面板分P列表 + 勾选融合 + SPA 切 P 即时响应
 - ⬜ **下一步**：真实站点字幕语料回归集（fixtures）
 - ⬜ YouTube 音频解流签名（解开后无字幕也能转写）
 - ⬜ 更多站点：西瓜 / 腾讯视频 / 微博视频 / Vimeo

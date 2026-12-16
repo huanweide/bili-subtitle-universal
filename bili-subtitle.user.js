@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         全网视频字幕提取 · AI 转写版
 // @namespace    https://github.com/huanweide/bili-subtitle
-// @version      9.26.0
+// @version      9.27.0
 // @description  在任意网页视频上悬浮按钮，一键提取字幕：B站官方字幕（WBI 签名）、YouTube 字幕、任意站点的 WebVTT 字幕；无字幕时自动 AI 语音转写（可切厂商：硅基流动 SenseVoice / OpenAI / DeepSeek / OpenRouter / 自定义 OpenAI 兼容端点，Key 与模型均可在设置里改）；解析结果留存：切换视频不再中断正在跑的转写，完成后自动归档最近 5 个视频，可逐条查看与复制；搜索页贴 BV 号/链接可「远程直取」字幕（不跳页），多 P 合集会列出每个分 P，点哪个取哪个。
 // @author       ReTri
 // @icon         https://www.bilibili.com/favicon.ico
@@ -1166,6 +1166,60 @@
   }
   var AsrPipeline = createAsrPipelineModule();
   /**
+   * 分P批量选择与融合的纯逻辑（v9.27）。
+   * 不碰 DOM / GM API，便于单测：勾选态、按 P 号排序、融合正文。
+   */
+  function createPartBatchModule() {
+    // 勾选/取消一个 P；返回新对象，不修改传入的旧选择（UI 状态更可预测）
+    function toggle(sel, page) {
+      var p = Math.floor(Number(page) || 0);
+      var next = {};
+      Object.keys(sel || {}).forEach(function (k) { if (sel[k]) next[k] = true; });
+      if (!p) return next;
+      if (next[p]) delete next[p]; else next[p] = true;
+      return next;
+    }
+  
+    // 当前有效勾选的 P 号，升序去重；给出 pages 时只保留确实存在的 P
+    function selected(sel, pages) {
+      var valid = null;
+      if (pages) {
+        valid = {};
+        pages.forEach(function (p) {
+          var n = Number(p && p.page != null ? p.page : p);
+          if (n > 0) valid[n] = true;
+        });
+      }
+      var out = [];
+      Object.keys(sel || {}).forEach(function (k) {
+        var n = Number(k);
+        if (sel[k] && n > 0 && (!valid || valid[n])) out.push(n);
+      });
+      out.sort(function (a, b) { return a - b; });
+      return out;
+    }
+  
+    // 把多个 P 的字幕正文按 P 号升序接成一份；每个 P 前插一条分界标题（from/to=0，不参与时间跳转）
+    function mergeParts(entries) {
+      var list = (entries || []).filter(function (e) { return e && e.body && e.body.length; })
+        .slice().sort(function (a, b) { return (Number(a.page) || 0) - (Number(b.page) || 0); });
+      var out = [];
+      list.forEach(function (e) {
+        var page = Number(e.page) || 0;
+        out.push({ from: 0, to: 0, content: '===== P' + page + (e.title ? ' ' + e.title : '') + ' =====', heading: true });
+        e.body.forEach(function (seg) {
+          if (!seg) return;
+          out.push({ from: Number(seg.from) || 0, to: Number(seg.to) || 0, content: seg.content || '' });
+        });
+      });
+      out.incomplete = list.some(function (e) { return !!(e.body && e.body.incomplete); });
+      return out;
+    }
+  
+    return { toggle: toggle, selected: selected, mergeParts: mergeParts };
+  }
+  var PartBatch = createPartBatchModule();
+  /**
    * 路由身份识别（v9.6）。
    *
    * 背景：脚本用「location.href 变了没」判断用户是不是换了一条视频。B 站的评论区时间戳、
@@ -1728,7 +1782,7 @@
       bvid: '', aid: '', cid: null,
       videoId: '',       // YouTube videoId
       title: '', up: '', desc: '', duration: 0,
-      page: 1, pageTitle: '', totalPages: 1,
+      page: 1, pageTitle: '', totalPages: 1, pages: [],   // v9.27：分P元数据（pagelist）
       subs: [],          // [{lan, lan_doc, urls:[], ai, kind}]
       body: null,        // 当前字幕 body 数组 [{from,to,content}]
       lan: '',
@@ -1833,7 +1887,7 @@
         h._view = {
           adapter: null, site: '', bvid: h.bvid || '', aid: '', cid: null, videoId: '',
           title: h.title || '', up: h.up || '', desc: '', duration: 0,
-          page: h.page || 1, pageTitle: '', totalPages: h.totalPages || 1,
+          page: h.page || 1, pageTitle: h.pageTitle || '', totalPages: h.totalPages || 1,
           subs: [], body: h.body || [], lan: h.lan || '',
           loading: false, err: '', noSub: false, ytBlocked: '', subNeedLogin: false,
           asr: null, asrRan: false,
@@ -1851,6 +1905,15 @@
   }
   function findJob(id) {
     for (var i = 0; i < jobHistory.length; i++) if (jobHistory[i].id === id) return jobHistory[i];
+    return null;
+  }
+  // v9.27：按 bvid + P 号找该 P 已保存的字幕结果（融合条目 page=0 不计入）
+  function findPartJob(bvid, page) {
+    for (var i = 0; i < jobHistory.length; i++) {
+      var h = jobHistory[i];
+      if (h && h.bvid === bvid && Number(h.page) === Number(page)
+        && h.source !== '融合' && h.source !== '分P信息' && h.body && h.body.length) return h;
+    }
     return null;
   }
   function trimHistory() {
@@ -1873,8 +1936,11 @@
     if ((!entry.body || !entry.body.length) && entry.source !== '分P信息') return null;
     // 同一视频的不同 P 是不同结果：去重键要用 bvid + page，不能只按 bvid。
     for (var i = 0; i < jobHistory.length; i++) {
-      if (jobHistory[i].bvid && jobHistory[i].bvid === entry.bvid
-        && (jobHistory[i].page || 1) === (entry.page || 1)) { jobHistory.splice(i, 1); break; }
+      var he = jobHistory[i];
+      // 融合条目（page=0）单独占一个位置，不能把 P1 顶掉
+      if (he.bvid && he.bvid === entry.bvid
+        && (he.source === '融合') === (entry.source === '融合')
+        && (he.page || 1) === (entry.page || 1)) { jobHistory.splice(i, 1); break; }
     }
     jobHistory.unshift(entry);
     trimHistory();
@@ -2349,16 +2415,25 @@
       if (!state.aid && up.aid) state.aid = up.aid;
       if (!state.cid && up.cid) state.cid = up.cid;
       if (!state.bvid) { var m = location.pathname.match(/BV\w+/); if (m) state.bvid = m[0]; }
-      state.page = up.page || 1;
+      // v9.27：分P批量解析时用 partOverride 指定目标 P（不改地址栏、不动播放器），
+      // 接口一律按 cid 取该 P 的字幕/音频；否则仍以当前 URL 的 ?p= 为准。
+      state.page = up.page || 1;   // 当前 URL 的分P（保留既有规则与断言）
+      if (partOverride && partOverride.bvid === state.bvid && partOverride.page) state.page = Number(partOverride.page) || state.page;
+      var wantPage = state.page;
       if (state.bvid) {
         try {
           var pl = JSON.parse(await gx('https://api.bilibili.com/x/player/pagelist?bvid=' + state.bvid, { timeout: 8000, retries: 1, referer: 'https://www.bilibili.com/' }));
           if (myGen !== asrGen) return false;
           if (pl.code === 0 && pl.data && pl.data.length) {
             state.totalPages = pl.data.length;
-            var idx = Math.min(Math.max(state.page - 1, 0), pl.data.length - 1);
-            var pg = pl.data[idx];
+            state.pages = pl.data;   // v9.27：主面板分P列表的数据源
+            var pg = null;
+            for (var pgi = 0; pgi < pl.data.length; pgi++) {
+              if (Number(pl.data[pgi].page) === Number(state.page)) { pg = pl.data[pgi]; break; }
+            }
+            if (!pg) pg = pl.data[Math.min(Math.max(state.page - 1, 0), pl.data.length - 1)];
             if (pg) {
+              state.page = Number(pg.page) || state.page;
               if (pg.cid) state.cid = pg.cid;
               if (!state.aid) state.aid = pg.aid || (pl.data[0] && pl.data[0].aid) || state.aid;
               state.pageTitle = pg.part || '';
@@ -3435,8 +3510,11 @@
     if (S.asr) S.asr = null;
     if (S.body && S.body.length) {
       var hadDetached = !!S.detached;
+      // v9.27：分P批量解析时地址栏仍是 P1，历史链接要按实际解析的 P 记，并带上分P标题
+      var hUrl1 = job.url;
+      if (S.adapter && S.adapter.id === 'bilibili' && S.bvid) hUrl1 = 'https://www.bilibili.com/video/' + S.bvid + (S.page > 1 ? '?p=' + S.page : '');
       pushHistory({
-        id: job.id, bvid: S.bvid, url: job.url, title: S.title, up: S.up,
+        id: job.id, bvid: S.bvid, url: hUrl1, title: S.title, up: S.up, pageTitle: S.pageTitle,
         lan: S.lan, body: S.body, createdAt: Date.now(),
         source: (S.lan || '').indexOf('ASR') === 0 ? 'asr' : 'sub',
         page: S.page, totalPages: S.totalPages,
@@ -4502,6 +4580,150 @@
     }
     await grabPart(bv, pl.data[0], meta);
   }
+  // ===================== v9.27 主面板分P列表 + 逐P解析 + 融合 ===================== 
+  var multiP = { sel: {}, queue: [], busy: false, running: 0, err: {} };
+  var partOverride = null;   // 非空 = 正在按指定 P 的 cid 解析（不改地址栏/播放器）
+
+  function multiPageMeta(pn) {
+    var pages = state.pages || [];
+    for (var i = 0; i < pages.length; i++) if (Number(pages[i].page) === Number(pn)) return pages[i];
+    return null;
+  }
+  function enqueueParts(pages) {
+    for (var i = 0; i < (pages || []).length; i++) {
+      var pg = (pages[i] && typeof pages[i] === 'object') ? pages[i] : multiPageMeta(pages[i]);
+      if (!pg) continue;
+      var pn = Number(pg.page);
+      if (findPartJob(state.bvid, pn)) continue;
+      var dup = false;
+      for (var q = 0; q < multiP.queue.length; q++) if (Number(multiP.queue[q].page) === pn) dup = true;
+      if (!dup && multiP.running !== pn) multiP.queue.push(pg);
+    }
+    pumpParts();
+  }
+  async function pumpParts() {
+    if (multiP.busy) return;
+    multiP.busy = true;
+    try {
+      while (multiP.queue.length) {
+        var pg0 = multiP.queue.shift();
+        await runOnePart(pg0);
+      }
+    } finally {
+      multiP.busy = false; multiP.running = 0; render();
+    }
+  }
+  async function runOnePart(pg) {
+    var pn = Number(pg.page);
+    var bv = state.bvid;
+    if (!bv || !pg.cid) { multiP.err[pn] = '缺少该分P的 cid，无法解析'; return; }
+    if (findPartJob(bv, pn)) return;
+    multiP.running = pn; multiP.err[pn] = ''; render();
+    try {
+      // 正在跑别的任务（比如 P1 转写中）：等它收尾，再轮到这个 P；切了视频就作废
+      var waited = 0;
+      while (state.loading && waited < 7200000) { await sleep(500); waited += 500; if (state.bvid !== bv) return; }
+      if (state.bvid !== bv) return;
+      partOverride = { bvid: bv, page: pn };   // 等上一条任务收尾后再接管，避免影响在途请求
+      if (viewingJobId) viewingJobId = 0;
+      state.page = pn; state.pageTitle = pg.part || ''; state.cid = pg.cid; state.duration = Number(pg.duration) || 0;
+      state.subs = []; state.body = null; state.err = ''; state.noSub = false; state.lan = '';
+      state.asrRan = false; state.asr = null; state.searchKw = ''; state.shiftSec = 0; state.rangeFrom = 0;
+      state.audioBlob = null; state.audioBuf = null; state.audioDurSec = 0; state.audioSizeMB = 0; state.audioCh = 0;
+      render();
+      await getSubtitles();   // 官方字幕（ad.resolve 会按 partOverride 认这个 P 的 cid）
+      if (!state.body && !state.err) {
+        if (currentProvider().supportsAudio && SETTINGS.aiKey) await runAsr();
+        else if (!SETTINGS.aiKey) state.err = '该 P 没有现成字幕；先在 ⚙ 设置填 AI Key 才能转写';
+      }
+      if (state.body && state.body.length) {
+        multiP.err[pn] = '';
+        if (!findPartJob(bv, pn)) {
+          var hid = newJobId();
+          pushHistory({ id: hid, bvid: bv, url: 'https://www.bilibili.com/video/' + bv + (pn > 1 ? '?p=' + pn : ''),
+            title: state.title, pageTitle: pg.part || state.pageTitle || '', up: state.up, lan: state.lan,
+            body: state.body, createdAt: Date.now(), source: (String(state.lan || '').indexOf('ASR') === 0 ? 'asr' : 'sub'),
+            page: pn, totalPages: state.totalPages });
+        }
+      } else if (state.err) {
+        multiP.err[pn] = state.err;
+      }
+      render();
+    } catch (e) {
+      multiP.err[pn] = (e && e.message) || '解析失败';
+      log('分P解析失败', e);
+    } finally {
+      partOverride = null;
+    }
+  }
+  async function fuseSelectedParts() {
+    var pages = PartBatch.selected(multiP.sel, state.pages || []);
+    if (!pages.length) { toast('先勾选要融合的分P'); return; }
+    enqueueParts(pages);
+    while (multiP.busy || multiP.queue.length) await sleep(300);
+    var entries = [], missing = [];
+    for (var i = 0; i < pages.length; i++) {
+      var hj = findPartJob(state.bvid, pages[i]);
+      var pg = multiPageMeta(pages[i]);
+      if (hj && hj.body && hj.body.length) entries.push({ page: pages[i], title: (pg && pg.part) || hj.pageTitle || '', body: hj.body });
+      else missing.push(pages[i]);
+    }
+    if (!entries.length) { toast('选中的分P都没有可融合的字幕'); return; }
+    if (missing.length) toast('P' + missing.join('、P') + ' 还没解析成功，先融合已成功的 ' + entries.length + ' 个');
+    var merged = PartBatch.mergeParts(entries);
+    if (!merged.length) { toast('没有可融合的字幕内容'); return; }
+    var partPages = entries.map(function (e) { return e.page; });
+    var id = newJobId();
+    pushHistory({ id: id, bvid: state.bvid, url: 'https://www.bilibili.com/video/' + state.bvid,
+      title: state.title, pageTitle: '融合 P' + partPages.join(' + P'), up: state.up, lan: '融合 · P' + partPages.join('+P'),
+      body: merged, createdAt: Date.now(), source: '融合', page: 0, totalPages: state.totalPages, mergedPages: partPages });
+    viewingJobId = id;
+    render();
+    var tabSub = document.querySelector('#bsr-root .bsr-tab[data-tab="sub"]');
+    if (tabSub) tabSub.click();
+    toast('已融合 ' + entries.length + ' 个分P（P' + partPages.join(' + P') + '），可按 P 顺序查看/复制');
+  }
+  function renderMultiPUI() {
+    var box = root && root.querySelector('#bsrMultiP');
+    if (!box) return;
+    var pages = state.pages || [];
+    if (viewingJobId || pages.length <= 1) { box.style.display = 'none'; return; }
+    box.style.display = 'block';
+    var sel = PartBatch.selected(multiP.sel, pages);
+    var sigParts = [state.bvid, state.page, state.title, multiP.running, multiP.busy ? 1 : 0, sel.join(',')];
+    pages.forEach(function (p) { sigParts.push(p.page + ':' + (findPartJob(state.bvid, p.page) ? '1' : '0') + ':' + (multiP.err[p.page] ? 'e' : '')); });
+    var sig = sigParts.join('|');
+    if (sig === renderMultiPUI._sig) return;
+    renderMultiPUI._sig = sig;
+    var oldTop = 0;
+    var oldList = box.querySelector('.bsr-mp-list');
+    if (oldList) oldTop = oldList.scrollTop;
+    var rows = pages.map(function (p) {
+      var pn = Number(p.page);
+      var done = !!findPartJob(state.bvid, pn);
+      var bad = multiP.err[pn] || '';
+      var run = multiP.running === pn;
+      var cur = Number(RouteIdentity.pageOf(location.href) || state.page) === pn;
+      var checked = !!multiP.sel[pn];
+      var cls = 'bsr-mp-row' + (cur ? ' cur' : '') + (done ? ' done' : '') + (run ? ' run' : '') + (bad ? ' bad' : '') + (checked ? ' sel' : '');
+      return '<div class="' + cls + '" data-page="' + pn + '">' +
+        '<input type="checkbox" class="bsr-mp-check" data-page="' + pn + '"' + (checked ? ' checked' : '') + ' title="勾选后可融合" />' +
+        '<span class="bsr-mp-no">P' + pn + (cur ? '<em>当前</em>' : '') + '</span>' +
+        '<span class="bsr-mp-tt" title="' + escHtml(p.part || '') + '">' + escHtml(p.part || ('P' + pn)) + '</span>' +
+        '<span class="bsr-mp-du">' + fmtDurSec(Number(p.duration) || 0) + '</span>' +
+        '<button type="button" class="bsr-mp-btn" data-page="' + pn + '">' + (run ? '⏳ 解析中' : (done ? '📋 复制' : (bad ? '重试' : '解析'))) + '</button>' +
+        '</div>' + (bad && !run ? '<div class="bsr-mp-err">' + escHtml(bad) + '</div>' : '');
+    }).join('');
+    box.innerHTML =
+      '<div class="bsr-mp-head"><span class="bsr-mp-title">📚 分P · 共 ' + pages.length + ' P</span><span class="bsr-mp-tip">点行解析 / 复制 · 勾选可融合</span></div>' +
+      '<div class="bsr-mp-list">' + rows + '</div>' +
+      '<div class="bsr-mp-bar"><span class="bsr-mp-count">已勾选 <b>' + sel.length + '</b> 个</span>' +
+        '<button type="button" class="bsr-mp-clear" id="bsrMpClear"' + (sel.length ? '' : ' disabled') + '>清空</button>' +
+        '<button type="button" class="bsr-mp-merge" id="bsrMpMerge"' + (sel.length ? '' : ' disabled') + '>✨ 融合解析</button></div>';
+    var nl = box.querySelector('.bsr-mp-list');
+    if (nl) nl.scrollTop = oldTop;
+  }
+
   async function runSearch() {
     var keyword = (search.keyword || '').trim();
     if (!keyword) { toast('请输入 BV 号或视频链接'); return; }
@@ -4658,6 +4880,14 @@
           state.asr = null;
         }
         state.loading = false; render();
+        // v9.27：官方字幕也落一份历史——分P列表的逐P复制与融合解析都从这里取
+        if (state.body && state.body.length) {
+          var hUrl0 = location.href;
+          if (state.adapter && state.adapter.id === 'bilibili' && state.bvid) hUrl0 = 'https://www.bilibili.com/video/' + state.bvid + (state.page > 1 ? '?p=' + state.page : '');
+          pushHistory({ id: newJobId(), bvid: state.bvid, url: hUrl0, title: state.title, pageTitle: state.pageTitle,
+            up: state.up, lan: state.lan, body: state.body, createdAt: Date.now(), source: 'sub',
+            page: state.page, totalPages: state.totalPages });
+        }
         if (autoCopy && state.body) { copyText(bodyToTxt(activeBody() || [])); toast('已自动复制字幕到剪贴板'); }
       } else if (SETTINGS.asrEnable) {
         await runAsr();
@@ -4950,6 +5180,33 @@
       '.bsr-partget[data-done="1"]{border-color:#bfe7d1;background:#f1fbf5;color:#0a8f5f}' +
       '.bsr-partget[data-done="1"]:hover{background:#e7f8ee}' +
       '.bsr-parterr{font-size:10px;color:#c0392b;padding:0 8px 2px 36px;line-height:1.4}' +
+      // v9.27 分P面板：列表限高滚动（不一次铺满），底部操作条 sticky 悬浮；排版重做
+      '.bsr-mp{display:none;margin:0 0 8px;border:1px solid #f0edf5;border-radius:12px;background:#fcfbff;overflow:hidden}' +
+      '.bsr-mp-head{display:flex;align-items:baseline;gap:6px;padding:7px 10px 5px}' +
+      '.bsr-mp-title{font-size:11px;font-weight:700;color:#5b5566}' +
+      '.bsr-mp-tip{font-size:10px;color:#a3a0ad;margin-left:auto;white-space:nowrap}' +
+      '.bsr-mp-list{max-height:156px;overflow-y:auto;padding:0 6px 4px;scrollbar-width:thin}' +
+      '.bsr-mp-row{display:grid;grid-template-columns:16px 34px minmax(0,1fr) auto auto;align-items:center;gap:6px;padding:5px 6px;border-radius:8px;cursor:pointer;transition:background .14s}' +
+      '.bsr-mp-row:hover{background:#fff2f7}' +
+      '.bsr-mp-row.sel{background:#fff0f6}' +
+      '.bsr-mp-row.cur .bsr-mp-no{color:#FB7299}' +
+      '.bsr-mp-check{width:14px;height:14px;margin:0;accent-color:#FB7299;cursor:pointer}' +
+      '.bsr-mp-no{font-size:10px;font-weight:700;color:#8a8595;white-space:nowrap}' +
+      '.bsr-mp-no em{display:block;font-style:normal;font-size:8px;color:#FB7299;line-height:1.1}' +
+      '.bsr-mp-tt{font-size:11px;color:#4a4652;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+      '.bsr-mp-du{font-size:9px;color:#b0acb8;font-variant-numeric:tabular-nums}' +
+      '.bsr-mp-btn{font-size:10px;line-height:1;padding:4px 8px;border:1px solid #f3c2d3;border-radius:6px;background:#fff7fa;color:#d94a72;cursor:pointer;font-family:inherit;white-space:nowrap}' +
+      '.bsr-mp-row.done .bsr-mp-no{color:#0a8f5f}' +
+      '.bsr-mp-row.done .bsr-mp-btn{border-color:#bfe7d1;background:#f1fbf5;color:#0a8f5f}' +
+      '.bsr-mp-row.run{background:#fffaf0}' +
+      '.bsr-mp-row.bad .bsr-mp-no{color:#c0392b}' +
+      '.bsr-mp-err{font-size:10px;color:#c0392b;padding:0 8px 4px 56px;line-height:1.4}' +
+      '.bsr-mp-bar{position:sticky;bottom:0;display:flex;align-items:center;gap:6px;padding:6px 8px;background:rgba(255,255,255,.94);border-top:1px solid #f0edf5;backdrop-filter:blur(6px)}' +
+      '.bsr-mp-count{font-size:10px;color:#8a8595;margin-right:auto}' +
+      '.bsr-mp-count b{color:#FB7299}' +
+      '.bsr-mp-clear,.bsr-mp-merge{font-size:10px;line-height:1;padding:5px 9px;border-radius:7px;border:1px solid #e6e2ee;background:#fff;color:#6b6676;cursor:pointer;font-family:inherit;white-space:nowrap}' +
+      '.bsr-mp-merge{border-color:#FB7299;background:#FB7299;color:#fff;font-weight:600}' +
+      '.bsr-mp-clear[disabled],.bsr-mp-merge[disabled]{opacity:.45;cursor:default}' +
       '.bsr-wtip{font-size:10px;color:#888;line-height:1.6;margin-bottom:6px}' +
       '.bsr-wrow{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:11px}' +
       '.bsr-wrow label{flex:none;width:120px;color:#555;cursor:pointer;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
@@ -5009,6 +5266,15 @@
       '#bsr-root[data-theme="dark"] .bsr-partget{background:#2c2230;border-color:#5a3a4a;color:#f08bab}' +
       '#bsr-root[data-theme="dark"] .bsr-part.done{background:#1e2a24;border-color:#355445}' +
       '#bsr-root[data-theme="dark"] .bsr-partget[data-done="1"]{background:#1f2f27;border-color:#3d6450;color:#7fd0a6}' +
+      '#bsr-root[data-theme="dark"] .bsr-mp{background:#212127;border-color:#34343d}' +
+      '#bsr-root[data-theme="dark"] .bsr-mp-title{color:#d6d6dc}' +
+      '#bsr-root[data-theme="dark"] .bsr-mp-row:hover{background:#2b2430}' +
+      '#bsr-root[data-theme="dark"] .bsr-mp-row.sel{background:#33222b}' +
+      '#bsr-root[data-theme="dark"] .bsr-mp-tt{color:#d6d6dc}' +
+      '#bsr-root[data-theme="dark"] .bsr-mp-btn{background:#2c2230;border-color:#5a3a4a;color:#f08bab}' +
+      '#bsr-root[data-theme="dark"] .bsr-mp-row.done .bsr-mp-btn{background:#1f2f27;border-color:#3d6450;color:#7fd0a6}' +
+      '#bsr-root[data-theme="dark"] .bsr-mp-bar{background:rgba(33,33,39,.94);border-top-color:#34343d}' +
+      '#bsr-root[data-theme="dark"] .bsr-mp-clear{background:#26262d;border-color:#3a3a44;color:#c9c9d2}' +
       '#bsr-root[data-theme="dark"] .bsr-wtip{color:var(--bsr-muted)}' +
       '#bsr-root[data-theme="dark"] .bsr-wrow label{color:#c5c5cc}' +
       '#bsr-root[data-theme="dark"] .bsr-findinfo{color:#b9a3ff}' +
@@ -5134,6 +5400,8 @@
       '  <div class="bsr-b">' +
       '    <div class="bsr-pane show" id="bsrPaneSub">' +
       '    <div class="bsr-title" id="bsrTitle">—</div>' +
+      // v9.27 分P列表：解析 P1 时就能看到 P2/P3，点行解析、勾选融合（可滚动，不铺满面板）
+      '    <div class="bsr-mp" id="bsrMultiP" style="display:none"></div>' +
       '    <button class="bsr-btn bsr-get" id="bsrGet">⚡ 获取字幕</button>' +
       '    <div class="bsr-row" id="bsrLanRow" style="display:none">' +
       '      <select class="bsr-sel" id="bsrLan"></select>' +
@@ -5218,7 +5486,7 @@
       '      <div class="bsr-st" id="bsrSearchStatus"></div>' +
       '      <div id="bsrSearchResults"></div>' +
       '    </div>' +
-      '    <div class="bsr-set" id="bsrSetToggle">⚙ 设置（AI 转写 / 翻译）<span style="float:right;font-weight:400;color:#b0b0ba;font-size:11px">v9.23.0</span></div>' +
+      '    <div class="bsr-set" id="bsrSetToggle">⚙ 设置（AI 转写 / 翻译）<span style="float:right;font-weight:400;color:#b0b0ba;font-size:11px">v9.27.0</span></div>' +
       '    <div class="bsr-setbox" id="bsrSetBox">' +
       '      <div class="bsr-set" style="margin-top:0">▍第一步 · 配置 AI（只有「无字幕要转写」或「要翻译」时才需要）</div>' +
       '      <div class="bsr-model-note">视频自带字幕时，不用 Key 也能取。这里是给「没有字幕、要 AI 听音频转文字」准备的。</div>' +
@@ -5388,7 +5656,7 @@
       }
     } catch (e) {}
     root.querySelector('#bsrThemeBtn').onclick = function () { toggleTheme(); };
-    root.querySelector('#bsrGet').onclick = function () { getSubtitles(); };
+    root.querySelector('#bsrGet').onclick = function () { syncRouteNow(); getSubtitles(); };
     // v9.9：检索命中时只导命中行（activeBody 已处理「空关键词」与「零命中」两种兜底）
     root.querySelector('#bsrCopy').onclick = function () {
       var btn = this;
@@ -5466,6 +5734,9 @@
     // v9.10 点击字幕行跳转：同类脚本的标配交互，本项目以前只能看不能跳
     root.querySelector('#bsrOut').onclick = function (e) {
       if (!SETTINGS.clickSeekOn || !state.body) return;
+      var vsClick = viewState();
+      // 融合稿来自多个 P，时间戳各自从 0 起，点行跳转只会跳错——只读不跳
+      if (vsClick && vsClick.historyView && String(vsClick.lan || '').indexOf('融合') === 0) return;
       var line = e.target.closest ? e.target.closest('.bsr-line') : null;
       if (!line) return;
       var from = Number(line.getAttribute('data-from')) || 0;
@@ -5488,7 +5759,7 @@
       if (VS && VS.asr) { VS.asr.cancel = true; toast('已请求中断，正在收尾…'); }
       else if (jobActive && jobActive.state.asr) { jobActive.state.asr.cancel = true; toast('已请求中断后台任务…'); }
     };
-    root.querySelector('#bsrAsrBtn').onclick = function () { runAsr(); };
+    root.querySelector('#bsrAsrBtn').onclick = function () { syncRouteNow(); runAsr(); };
     // v9.4 断点续传的「重新开始」：清磁盘断点 + 作废当前轮次 + 重启 ASR。
     // asrGen++ 让旧轮次的每处 asrStop 陆续退场（不会污染新轮次的状态）；
     // 音频 blob 已缓存不重下，断点已清，从第 1 批跑起。
@@ -5718,6 +5989,27 @@
       var i = Number(card.getAttribute('data-i'));
       openCandidate(search.items[i]);
     };
+    // v9.27 分P面板：勾选 / 点行解析或复制 / 融合解析（一次顺次一个，不并发）
+    var mpBox = root.querySelector('#bsrMultiP');
+    if (mpBox) mpBox.onclick = function (e) {
+      var t = e.target;
+      if (!t || !t.closest) return;
+      if (t.closest('#bsrMpMerge')) { fuseSelectedParts(); return; }
+      if (t.closest('#bsrMpClear')) { multiP.sel = {}; render(); return; }
+      var chk = t.closest('.bsr-mp-check');
+      if (chk) { multiP.sel = PartBatch.toggle(multiP.sel, chk.getAttribute('data-page')); render(); return; }
+      var row = t.closest('.bsr-mp-row');
+      if (!row) return;
+      var pn = Number(row.getAttribute('data-page'));
+      var hj = findPartJob(state.bvid, pn);
+      if (hj && hj.body && hj.body.length) {
+        copyText(bodyToTxt(hj.body), true);
+        toast('已复制 P' + pn + (hj.pageTitle ? ' ' + hj.pageTitle : '') + ' · ' + hj.body.length + ' 句');
+        return;
+      }
+      var pg = multiPageMeta(pn);
+      if (pg) enqueueParts([pg]);
+    };
     // 回填设置
     root.querySelector('#bsrAiProvider').value = SETTINGS.aiProvider;
     root.querySelector('#bsrKey').value = SETTINGS.aiKey;
@@ -5782,7 +6074,8 @@
 
     if (!root) return;
     var $ = function (id) { return root.querySelector(id); };
-    $('#bsrTitle').textContent = (VS.totalPages > 1 ? 'P' + VS.page + (VS.pageTitle ? ' ' + VS.pageTitle : '') + ' · ' : '') + (VS.title || '—');
+    var titlePrefix = (VS.totalPages > 1 && !(VS.historyView && String(VS.lan || '').indexOf('融合') === 0)) ? 'P' + VS.page + (VS.pageTitle ? ' ' + VS.pageTitle : '') + ' · ' : '';
+    $('#bsrTitle').textContent = titlePrefix + (VS.title || '—');
     var btn = $('#bsrGet');
     if (VS.loading) { btn.disabled = true; btn.textContent = '⏳ 处理中...'; }
     else { btn.disabled = false; btn.textContent = '⚡ 获取字幕'; }
@@ -6022,6 +6315,7 @@
         }).join('');
       }
     }
+    renderMultiPUI();   // v9.27：分P列表 + 勾选融合
     syncHistoryUI($);   // v9.17：历史结果面板
   }
 
@@ -6044,7 +6338,7 @@
       var back = $('#bsrHistViewBack');
       if (h) {
         bar.style.display = 'flex';
-        $('#bsrHistViewTitle').textContent = '只读查看：' + ((h.totalPages > 1 ? 'P' + (h.page || 1) + ' ' : '') + (h.pageTitle || h.title || h.bvid || '历史结果'));
+        $('#bsrHistViewTitle').textContent = '只读查看：' + ((h.source === '融合' ? '' : (h.totalPages > 1 ? 'P' + (h.page || 1) + ' ' : '')) + (h.pageTitle || h.title || h.bvid || '历史结果'));
         if (back) back.style.display = '';
       } else if (jobActive && jobActive.state && jobActive.state.detached) {
         // 用户在别的视频页面，后台任务仍在跑：给一条常驻提示，避免「以为丢了」
@@ -6108,9 +6402,9 @@
       open.type = 'button';
       open.className = 'bsr-histopen';
       var b = document.createElement('b');
-      b.textContent = (h.totalPages > 1 ? 'P' + (h.page || 1) + ' ' : '') + (h.pageTitle || h.title || h.bvid || '未命名视频');
+      b.textContent = (h.source === '融合' ? '' : (h.totalPages > 1 ? 'P' + (h.page || 1) + ' ' : '')) + (h.pageTitle || h.title || h.bvid || '未命名视频');
       var hasBody = !!(h.body && h.body.length);
-      var srcTxt = h.source === 'asr' ? 'AI 转写' : (h.source === '分P信息' ? '分P信息' : '字幕');
+      var srcTxt = h.source === 'asr' ? 'AI 转写' : (h.source === '分P信息' ? '分P信息' : (h.source === '融合' ? '融合' : '字幕'));
       var i = document.createElement('i');
       i.textContent = srcTxt + ' · ' + (hasBody ? h.body.length + ' 句' : '只有标题与链接')
         + ' · ' + new Date(h.createdAt).toLocaleTimeString()
@@ -6239,7 +6533,8 @@
     state.bvid = ''; state.aid = ''; state.title = ''; state.up = ''; state.desc = ''; state.duration = 0;
     state.audioDurSec = 0; state.audioSizeMB = 0; state.audioCh = 0;   // 切视频必须清：否则下一条视频沿用上一条的时长，选路全错
     state.page = RouteIdentity.pageOf(location.href) || 1;   // v9.6：分 P 号直接从 URL 读，切 P 后导出文件名才不会一直写 P1
-    state.pageTitle = ''; state.totalPages = 1;
+    state.pageTitle = ''; state.totalPages = 1; state.pages = [];
+    multiP.sel = {}; multiP.err = {}; multiP.queue = []; multiP.running = 0;
     var m = location.pathname.match(/BV\w+/);
     if (m) state.bvid = m[0];
     render();
@@ -6263,12 +6558,26 @@
    * ② 换分 P（?p=2）    → cid 变了必须重置；开了「换 P 自动获取」就顺手重取一次。
    * ③ 换了整条视频      → 重置，不自动取（避免一进页面就替用户烧额度）。
    */
+  var routeLastHref = location.href;
+  // v9.27：立即同步地址变化（轮询/按钮点击/popstate 共用），不再等 800ms 轮询 + 800ms 二次延时
+  function syncRouteNow() {
+    if (location.href === routeLastHref) return;
+    var prev = routeLastHref;
+    routeLastHref = location.href;
+    handleRouteChange(prev, location.href);
+  }
   function handleRouteChange(prevHref, nextHref) {
     if (RouteIdentity.isSameVideo(prevHref, nextHref)) {
       log('URL 只变了锚点/追踪参数，视频未变，字幕保持不变');
       return;
     }
     var switchingPage = RouteIdentity.isSameVideoFamily(prevHref, nextHref);
+    // v9.27：迟到的路由回调不得清掉用户已经按新 P 拿到的结果（旧版点完按钮被这条回调重置=点了没反应）
+    if (switchingPage && state.adapter && extractBvid(nextHref) === state.bvid
+      && RouteIdentity.pageOf(nextHref) === state.page) {
+      log('路由已对齐当前分P，字幕保持不变');
+      return;
+    }
     resetForNewVideo();
     // v9.17：BV 直取卡片跳过来 —— 到达目标视频后自动开始解析
     if (pendingAutoBvid && extractBvid(nextHref) === pendingAutoBvid) {
@@ -6278,7 +6587,7 @@
     }
     if (switchingPage && SETTINGS.autoFetchOnPageSwitch) {
       log('检测到换 P（P' + RouteIdentity.pageOf(nextHref) + '），自动重新获取字幕');
-      setTimeout(function () { if (state.adapter && !state.loading) getSubtitles(); }, 400);
+      setTimeout(function () { if (state.adapter && !state.loading) getSubtitles(); }, 0);
     } else if (SETTINGS.autoFetch) {
       // 换了整条视频且开了「自动获取」：自动取 + 复制
       setTimeout(scheduleAutoFetch, 500);
@@ -6290,20 +6599,13 @@
     buildUI();
     var ad = detectAdapter();
     if (ad) { state.adapter = ad; ad.resolve().then(function () { render(); scheduleAutoFetch(); }); }
-    var last = location.href;
-    // 轮询 URL 变化（SPA 切换）
-    setInterval(function () {
-      if (location.href === last) return;
-      var prev = last;
-      last = location.href;
-      setTimeout(function () { handleRouteChange(prev, last); }, 800);
-    }, 800);
-    // YouTube SPA 导航事件
-    document.addEventListener('yt-navigate-finish', function () {
-      var prev = last;
-      last = location.href;
-      setTimeout(function () { handleRouteChange(prev, last); }, 500);
-    });
+    // v9.27：SPA 切分P即时响应（旧版 800ms 轮询再等 800ms = 最慢 1.6s；
+    // 这期间点「获取字幕」会先按新 P 解析、随后被迟到的路由回调 reset 清空 → 表现为「点了没反应，必须刷新」）
+    routeLastHref = location.href;
+    setInterval(syncRouteNow, 250);
+    window.addEventListener('popstate', function () { setTimeout(syncRouteNow, 0); });
+    window.addEventListener('hashchange', syncRouteNow);
+    document.addEventListener('yt-navigate-finish', function () { setTimeout(syncRouteNow, 300); });
     // 兜底：页面里 video 元素后加载（MutationObserver 监听 video 出现）
     if (!detectAdapter()) {
       var mo = new MutationObserver(function () {

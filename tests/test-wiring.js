@@ -63,6 +63,9 @@ const MODULE_FILES = {
 check('CandidateScorer 已实例化', /var CandidateScorer = createCandidateScorerModule\(\);/.test(SRC));
 check('SearchFilter 已实例化', /var SearchFilter = createSearchFilterModule\(\);/.test(SRC));
 check('TranscriptQuality 已实例化', /var TranscriptQuality = createTranscriptQualityModule\(\);/.test(SRC));
+check('PartBatch 已实例化', /var PartBatch = createPartBatchModule\(\);/.test(SRC));
+check('PartBatch.mergeParts 有调用方', (SRC.match(/PartBatch\.mergeParts\(/g) || []).length >= 1);
+check('PartBatch.toggle 有调用方', (SRC.match(/PartBatch\.toggle\(/g) || []).length >= 1);
 
 // 2. 接线判定（修正版）：函数在模块文件里有定义（导出）+ 在主脚本里有
 //    「实例名.函数名」调用。定义与调用分居两地，不能再用总次数一刀切。
@@ -97,7 +100,7 @@ WIRING.forEach(function (entry) {
 // 3. 新增 UI 元素 id：HTML 里定义一次 + JS 里 querySelector 至少一次
 const UI_IDS = ['bsrPaneSub', 'bsrPaneSearch', 'bsrSearchBtn', 'bsrSearchKw', 'bsrSearchResults',
   'bsrSearchStatus', 'bsrSearchPlatform', 'bsrSearchOrder', 'bsrSearchNative', 'bsrSearchMinPlay',
-  'bsrResumeRow', 'bsrResumeTip', 'bsrAsrRestart',
+  'bsrResumeRow', 'bsrResumeTip', 'bsrAsrRestart', 'bsrMultiP',
   'bsrAiTxt', 'bsrAnchor', 'bsrCorrect', 'bsrPolishOn', 'bsrHotwordsOn', 'bsrLlmCorrect',
   'bsrCustomHotwords', 'bsrYtKey', 'bsrYtEye'];
 UI_IDS.forEach(function (id) {

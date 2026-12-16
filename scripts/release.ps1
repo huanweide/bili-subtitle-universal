@@ -25,6 +25,9 @@ if ($LASTEXITCODE -ne 0) { throw "宣传断言不一致，已中止" }
 # v9.26：音频获取回归进发布链（有音频地址却跳过下载 → 转写结果为空）
 node tests/test-audio-acquire.js
 if ($LASTEXITCODE -ne 0) { throw "音频获取回归失败，已中止" }
+# v9.27：分P多选融合纯逻辑进发布链
+node tests/test-parts.js
+if ($LASTEXITCODE -ne 0) { throw "分P多选融合测试失败，已中止" }
 
 Write-Host "[3/5] 提交" -ForegroundColor Cyan
 $dirty = git status --porcelain
